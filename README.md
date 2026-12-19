@@ -43,6 +43,17 @@ Each application directory contains a fresh `.env` and a safe `.env.example`. Th
 | `POSTGRES_PASSWORD` | Fresh random value      | Password for this application's database         |
 | `COOKIE_SECURE`     | `false`                 | Set to `true` when the browser uses HTTPS        |
 
+For access from other devices on this LAN, the current installation uses:
+
+```dotenv
+FRONTEND_BIND=192.168.1.37
+FRONTEND_PORT=3100
+APP_URL=http://192.168.1.37:3100
+COOKIE_SECURE=false
+```
+
+Open **http://192.168.1.37:3100/** from a device on the same network. Binding to `127.0.0.1` only permits access from the server itself. The API host port remains on loopback; browsers use the frontend's `/api` proxy. A fresh checkout still defaults to loopback until you choose a LAN bind address.
+
 To change the port, edit `FRONTEND_PORT` and `APP_URL`, then run `./run.sh`. The backend automatically also accepts the configured localhost and 127.0.0.1 website origins.
 
 To use a domain later, set:
