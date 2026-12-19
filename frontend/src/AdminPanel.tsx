@@ -7,6 +7,8 @@ type Settings = {
   proxy_attempts: number;
   provider_timeout_seconds: number;
   channel_check_seconds: number;
+  fluctuation_percent: number;
+  ramp_ease_percent: number;
   updated_at: string;
 };
 type AdminSubscription = {
@@ -40,6 +42,8 @@ const fields = [
   ["proxy_attempts", "Maximum proxy attempts per request", 1, 5],
   ["provider_timeout_seconds", "Provider timeout (seconds)", 3, 30],
   ["channel_check_seconds", "Channel check interval (seconds)", 5, 120],
+  ["fluctuation_percent", "Natural fluctuation, % of target (0 = off)", 0, 20],
+  ["ramp_ease_percent", "Ramp smoothness (0 = linear, 100 = gentle)", 0, 100],
 ] as const;
 const date = (value: string) => new Date(value).toLocaleString();
 

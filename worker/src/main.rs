@@ -1,3 +1,4 @@
+mod curl;
 mod proxy;
 use anyhow::{bail, Context, Result};
 use futures_util::{SinkExt, StreamExt};
@@ -13,7 +14,7 @@ use std::{
 };
 use tokio::{
     sync::{watch, Mutex},
-    task::{JoinHandle, JoinSet},
+    task::{JoinHandle},
     time::{interval, sleep, sleep_until, timeout, Instant},
 };
 use tokio_postgres::{Client as Db, NoTls};
@@ -26,13 +27,16 @@ struct WorkerSettings {
     proxy_attempts: usize,
     provider_timeout: Duration,
     channel_check_interval: Duration,
+    fluctuation_percent: i32,
+    ramp_ease: f64,
 }
 
 impl WorkerSettings {
     async fn load(db: &Db) -> Result<Self> {
         let row = db
             .query_one(
-                "SELECT proxy_attempts, provider_timeout_seconds, channel_check_seconds
+                "SELECT proxy_attempts, provider_timeout_seconds, channel_check_seconds,
+                        fluctuation_percent, ramp_ease_percent
                  FROM app_settings WHERE id='worker'",
                 &[],
             )
@@ -42,7 +46,46 @@ impl WorkerSettings {
             proxy_attempts: row.get::<_, i32>(0) as usize,
             provider_timeout: Duration::from_secs(row.get::<_, i32>(1) as u64),
             channel_check_interval: Duration::from_secs(row.get::<_, i32>(2) as u64),
+            fluctuation_percent: row.get::<_, i32>(3),
+            ramp_ease: row.get::<_, i32>(4) as f64 / 100.0,
         })
+    }
+}
+
+/// xorshift64 PRNG so the fluctuation never needs a `rand` dependency.
+fn next_rand(state: &mut u64) -> u64 {
+    let mut x = *state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+/// Ramp shape from 0 to 1 as a function of progress `k`. ease=0 is a straight
+/// line; ease=1 is a smoothstep that starts and ends gently (the landing page
+/// curve). The result is 0 at k=0 and 1 at k=1 for every ease.
+fn ramp_curve(ease: f64, k: f64) -> f64 {
+    let ease = ease.clamp(0.0, 1.0);
+    let k = k.clamp(0.0, 1.0);
+    let smooth = k * k * k * (k * (k * 6.0 - 15.0) + 10.0);
+    (1.0 - ease) * k + ease * smooth
+}
+
+/// One random-walk step of the fluctuation, expressed as a fraction of the
+/// current level (so it scales with the target). The value never leaves
+/// `[-amplitude, amplitude]`; amplitude 0 disables it. ponytail: xorshift PRNG
+/// keeps this dependency-free; steps land roughly every eight seconds.
+fn fluctuate(rng: &mut u64, drift: f64, amplitude: f64) -> f64 {
+    if amplitude <= 0.0 {
+        return 0.0;
+    }
+    if next_rand(rng) % 8 == 0 {
+        let step = amplitude / 2.0;
+        let dir = if next_rand(rng) & 1 == 0 { 1.0 } else { -1.0 };
+        (drift + dir * step).clamp(-amplitude, amplitude)
+    } else {
+        drift
     }
 }
 
@@ -74,6 +117,7 @@ impl Runtime {
 }
 struct Job {
     config: Config,
+    config_tx: watch::Sender<Config>,
     task: JoinHandle<()>,
     runtime: Arc<Runtime>,
 }
@@ -101,6 +145,17 @@ fn http_base() -> String {
 fn ws_base() -> String {
     env::var("KICK_WS_BASE").unwrap_or("wss://websockets.kick.com".into())
 }
+/// Kick 403s the viewer-token endpoint without this header. The original bot
+/// hardcodes the public web client token; same default here, KICK_CLIENT_TOKEN
+/// overrides it.
+const CLIENT_TOKEN: &str =
+    "e1393935a959b4020a4491574f6490129f678acdaa92760471263db43487f823";
+fn client_token() -> String {
+    env::var("KICK_CLIENT_TOKEN")
+        .ok()
+        .filter(|token| !token.is_empty())
+        .unwrap_or_else(|| CLIENT_TOKEN.into())
+}
 async fn channel_info(
     channel: &str,
     settings: WorkerSettings,
@@ -109,16 +164,28 @@ async fn channel_info(
     let response = proxy::with_rotation(false, settings.proxy_attempts, |selected_proxy| {
         let url = &url;
         async move {
-            let http = proxy::http(selected_proxy.as_ref(), settings.provider_timeout)
+            let http = curl::client(selected_proxy.as_ref(), settings.provider_timeout)
                 .map_err(AttemptError::Retry)?;
-            proxy::send(http.get(url.as_str()), selected_proxy.is_some()).await
+            let response = curl::send(http.get(url.as_str()), selected_proxy.is_some()).await?;
+            let code = response.status();
+            // A non-2xx through a proxy almost always means that exit IP is
+            // banned by Kick (Cloudflare 403), not a real answer. Rotate to the
+            // next route instead of failing on the first proxy — the original
+            // bot loops over proxies on any non-200 for the same reason.
+            if code.as_u16() == 404 {
+                return Err(AttemptError::Stop(anyhow::anyhow!(
+                    "Channel not found (HTTP 404)."
+                )));
+            }
+            if !code.is_success() {
+                return Err(AttemptError::Retry(anyhow::anyhow!(
+                    "Channel lookup returned HTTP {code}."
+                )));
+            }
+            Ok(response)
         }
     })
     .await?;
-    let code = response.status();
-    if !code.is_success() {
-        bail!("Channel lookup returned HTTP {code}. No viewer connections were created.");
-    }
     let v: Value = response.json().await?;
     let id = v["id"].as_i64().context("Channel response has no ID.")?;
     Ok((
@@ -140,25 +207,30 @@ async fn connection(
             .replacen("wss://", "https://", 1)
             .replacen("ws://", "http://", 1)
     );
-    let socket_url = reqwest::Url::parse(&format!("{ws_base}/viewer/v1/connect"))
+    let socket_url = url::Url::parse(&format!("{ws_base}/viewer/v1/connect"))
         .context("Invalid provider WebSocket URL.")?;
     let mut socket = proxy::with_rotation(true, settings.proxy_attempts, |selected_proxy| {
         let token_url = &token_url;
         let mut socket_url = socket_url.clone();
         async move {
-            let http = proxy::http(selected_proxy.as_ref(), settings.provider_timeout)
+            let http = curl::client(selected_proxy.as_ref(), settings.provider_timeout)
                 .map_err(AttemptError::Retry)?;
-            let mut request = http.get(token_url.as_str());
-            if let Ok(token) = env::var("KICK_CLIENT_TOKEN") {
-                if !token.is_empty() {
-                    request = request.header("X-CLIENT-TOKEN", token);
-                }
-            }
-            let response = proxy::send(request, selected_proxy.is_some()).await?;
+            let proxied = selected_proxy.is_some();
+            // Warm-up hit on kick.com before asking for a token: the session
+            // then carries the cookies and referer chain a real viewer has,
+            // instead of a hand-set Origin/Referer pair (mirrors token.py).
+            let _ = curl::send(http.get(http_base()), proxied).await;
+            let request = http
+                .get(token_url.as_str())
+                .header("X-CLIENT-TOKEN", client_token());
+            let response = curl::send(request, proxied).await?;
             let code = response.status();
             if !code.is_success() {
-                return Err(AttemptError::Stop(anyhow::anyhow!(
-                    "Viewer token returned HTTP {code}. Check provider access and KICK_CLIENT_TOKEN."
+                // Banned exit IP for the token proxy — rotate to the next
+                // route (matches token.py looping on non-200) instead of
+                // stopping on the first one.
+                return Err(AttemptError::Retry(anyhow::anyhow!(
+                    "Viewer token returned HTTP {code}."
                 )));
             }
             let value: Value = response.json().await.context("Invalid viewer token response.")
@@ -210,113 +282,173 @@ async fn connection(
         }
     }
 }
+/// One connection worker: connect and, whenever the socket drops, back off and
+/// retry. It runs until aborted (target lowered, stream ended, job stopped).
+fn spawn_connection(
+    tasks: &mut Vec<JoinHandle<()>>,
+    channel_id: i64,
+    stream_id: i64,
+    runtime: Arc<Runtime>,
+    settings: watch::Receiver<WorkerSettings>,
+) {
+    tasks.push(tokio::spawn(async move {
+        let mut retry = 5u64;
+        loop {
+            let request_settings = *settings.borrow();
+            if let Err(e) = connection(channel_id, stream_id, runtime.clone(), request_settings).await
+            {
+                *runtime.error.lock().await = Some(e.to_string());
+            }
+            sleep(Duration::from_secs(retry)).await;
+            retry = (retry * 2).min(60);
+        }
+    }));
+}
+
+fn abort_all(tasks: &mut Vec<JoinHandle<()>>) {
+    for handle in tasks.drain(..) {
+        handle.abort();
+    }
+}
+
 async fn run_job(
-    config: Config,
+    identity: Config,
     runtime: Arc<Runtime>,
     db: Arc<Db>,
     mut settings: watch::Receiver<WorkerSettings>,
+    mut config_rx: watch::Receiver<Config>,
 ) {
-    let mut tasks = JoinSet::new();
+    // Connections live in a plain Vec of handles, so growing the target adds
+    // tasks and shrinking it aborts the tail — existing sockets are never torn
+    // down by a settings change (only a channel/stream change resets them).
+    let mut tasks: Vec<JoinHandle<()>> = Vec::new();
+    let mut current: Option<(i64, i64)> = None; // (channel_id, stream_id) while live
     let mut last_stream = None;
     let mut last_error = String::new();
-    let mut last_check = None;
-    let mut delayed = false;
+    let mut next_check = Instant::now();
+    let mut start_at: Option<Instant> = None;
+    let mut ramp_begin = Instant::now(); // when the ramp window opened
+    let mut drift = 0.0f64; // fluctuation as a fraction of the current level
+    let mut rng = (0x2545F4914F6CDD1Du64 ^ identity.id.as_u128() as u64) | 1;
+    let mut ticker = interval(Duration::from_secs(1));
     loop {
-        if let Some(started) = last_check {
-            loop {
-                let check_interval = settings.borrow().channel_check_interval;
-                tokio::select! {
-                    _ = sleep_until(started + check_interval) => break,
-                    changed = settings.changed() => if changed.is_err() { return; },
-                }
-            }
-        }
-        last_check = Some(Instant::now());
-        let request_settings = *settings.borrow_and_update();
-        match channel_info(&config.channel, request_settings).await {
-            Ok((channel_id, stream_id, observed)) => {
-                runtime
-                    .observed
-                    .store(observed.unwrap_or(-1), Ordering::Relaxed);
-                *runtime.live.lock().await = Some(stream_id.is_some());
-                if stream_id.is_none() {
-                    tasks.abort_all();
-                    while tasks.join_next().await.is_some() {}
-                    *runtime.status.lock().await = "waiting_for_live".into();
-                    *runtime.error.lock().await = None;
-                    last_stream = None;
-                    delayed = false;
-                    continue;
-                }
-                let stream_id = stream_id.unwrap();
-                if last_stream != Some(stream_id) {
-                    tasks.abort_all();
-                    while tasks.join_next().await.is_some() {}
-                    last_stream = Some(stream_id);
-                    *runtime.status.lock().await = "ramping".into();
-                    event(
-                        &db,
-                        config.id,
-                        "info",
-                        "Stream is live. Starting viewer connections.",
-                    )
-                    .await;
-                    for index in 0..config.target {
-                        let runtime = runtime.clone();
-                        let settings = settings.clone();
-                        let delay = if delayed { 0 } else { config.delay };
-                        let ramp = config.ramp;
-                        tasks.spawn(async move {
-                            sleep(Duration::from_millis(
-                                (delay as u64) * 1000
-                                    + (index as u64) * (ramp as u64) * 1000
-                                        / (config.target as u64),
-                            ))
-                            .await;
-                            let mut retry = 5u64;
-                            loop {
-                                let request_settings = *settings.borrow();
-                                match connection(channel_id, stream_id, runtime.clone(), request_settings).await {
-                                    Ok(_) => {}
-                                    Err(e) => {
-                                        *runtime.error.lock().await = Some(e.to_string());
-                                    }
-                                };
-                                sleep(Duration::from_secs(retry)).await;
-                                retry = (retry * 2).min(60);
+        tokio::select! {
+            _ = ticker.tick() => {}
+            _ = sleep_until(next_check) => {
+                next_check = Instant::now() + settings.borrow().channel_check_interval;
+                let request_settings = *settings.borrow();
+                match channel_info(&identity.channel, request_settings).await {
+                    Ok((channel_id, stream_id, observed)) => {
+                        runtime.observed.store(
+                            observed.unwrap_or(-1),
+                            Ordering::Relaxed,
+                        );
+                        *runtime.live.lock().await = Some(stream_id.is_some());
+                        if let Some(stream_id) = stream_id {
+                            if last_stream != Some(stream_id) {
+                                abort_all(&mut tasks);
+                                drift = 0.0;
+                                last_stream = Some(stream_id);
+                                current = Some((channel_id, stream_id));
+                                let delay = config_rx.borrow().delay.max(0) as u64;
+                                ramp_begin = Instant::now() + Duration::from_secs(delay);
+                                start_at = (delay > 0).then_some(ramp_begin);
+                                *runtime.status.lock().await = "ramping".into();
+                                event(
+                                    &db,
+                                    identity.id,
+                                    "info",
+                                    "Stream is live. Starting viewer connections.",
+                                )
+                                .await;
                             }
-                        });
+                        } else {
+                            abort_all(&mut tasks);
+                            current = None;
+                            last_stream = None;
+                            start_at = None;
+                            drift = 0.0;
+                            *runtime.status.lock().await = "waiting_for_live".into();
+                            *runtime.error.lock().await = None;
+                        }
                     }
-                    delayed = true;
-                }
-                let count = runtime.count.load(Ordering::Relaxed);
-                *runtime.status.lock().await = if count >= config.target {
-                    "running"
-                } else if count > 0 {
-                    "ramping"
-                } else if runtime.error.lock().await.is_some() {
-                    "connection_error"
-                } else {
-                    "ramping"
-                }
-                .into();
-                if count >= config.target {
-                    *runtime.error.lock().await = None;
+                    Err(e) => {
+                        abort_all(&mut tasks);
+                        current = None;
+                        last_stream = None;
+                        start_at = None;
+                        drift = 0.0;
+                        runtime.observed.store(-1, Ordering::Relaxed);
+                        *runtime.live.lock().await = None;
+                        *runtime.status.lock().await = "lookup_error".into();
+                        *runtime.error.lock().await = Some(e.to_string());
+                    }
                 }
             }
-            Err(e) => {
-                tasks.abort_all();
-                while tasks.join_next().await.is_some() {}
-                last_stream = None;
-                runtime.observed.store(-1, Ordering::Relaxed);
-                *runtime.live.lock().await = None;
-                *runtime.status.lock().await = "lookup_error".into();
-                *runtime.error.lock().await = Some(e.to_string());
+            changed = settings.changed() => if changed.is_err() { return; },
+            changed = config_rx.changed() => if changed.is_err() { return; },
+        }
+        if let Some((channel_id, stream_id)) = current {
+            let requested = config_rx.borrow_and_update().clone();
+            let target = requested.target.max(0) as usize;
+            let ramp = requested.ramp.max(0) as f64;
+            if let Some(at) = start_at {
+                if Instant::now() >= at {
+                    start_at = None;
+                }
+            }
+            if start_at.is_none() {
+                // Ramp: `target` connections spread over `ramp` seconds along a
+                // smoothstep curve, so viewers trickle in slowly at first and
+                // again near the end (ramp <= 0 reaches the target at once).
+                // The whole time the level wanders by `fluctuation_percent`
+                // so the chart never sits flat.
+                let worker = *settings.borrow();
+                let elapsed = Instant::now().saturating_duration_since(ramp_begin).as_secs_f64();
+                let k = if ramp <= 0.0 {
+                    1.0
+                } else {
+                    (elapsed / ramp).min(1.0)
+                };
+                let curve = ramp_curve(worker.ramp_ease, k);
+                let level = curve * target as f64;
+                drift = fluctuate(&mut rng, drift, worker.fluctuation_percent as f64 / 100.0);
+                let desired = ((level * (1.0 + drift)).round() as i64).max(0) as usize;
+                while tasks.len() < desired {
+                    spawn_connection(
+                        &mut tasks,
+                        channel_id,
+                        stream_id,
+                        runtime.clone(),
+                        settings.clone(),
+                    );
+                }
+                while tasks.len() > desired {
+                    if let Some(handle) = tasks.pop() {
+                        handle.abort();
+                    }
+                }
+            }
+            let count = runtime.count.load(Ordering::Relaxed);
+            let reached = ramp <= 0.0
+                || Instant::now().saturating_duration_since(ramp_begin).as_secs_f64() >= ramp;
+            *runtime.status.lock().await = if reached {
+                "running"
+            } else if count > 0 || !tasks.is_empty() {
+                "ramping"
+            } else if runtime.error.lock().await.is_some() {
+                "connection_error"
+            } else {
+                "ramping"
+            }
+            .into();
+            if reached {
+                *runtime.error.lock().await = None;
             }
         }
         let error = runtime.error.lock().await.clone().unwrap_or_default();
         if !error.is_empty() && error != last_error {
-            event(&db, config.id, "error", &error).await;
+            event(&db, identity.id, "error", &error).await;
             last_error = error;
         }
     }
@@ -374,11 +506,15 @@ async fn main() -> Result<()> {
           db.execute("UPDATE subscriptions SET status='expired',active_viewers=0 WHERE expires_at<=now() AND status<>'expired'",&[]).await?;
           let rows=db.query("SELECT id,channel,target_viewers,start_delay_seconds,ramp_seconds FROM subscriptions WHERE desired_state='running' AND expires_at>now() ORDER BY created_at",&[]).await?;
           let configs:Vec<Config>=rows.into_iter().map(|r|Config{id:r.get(0),channel:r.get(1),target:r.get(2),delay:r.get(3),ramp:r.get(4)}).collect();
-          let remove:Vec<Uuid>=jobs.iter().filter(|(id,j)|!configs.iter().any(|c|&c.id==*id && c==&j.config)||j.task.is_finished()).map(|(id,_)|*id).collect();
+          // Restart only when the channel changed or the task died — a target
+          // or ramp change is pushed into the running job so its existing
+          // connections survive (see run_job's ramp reconciliation).
+          let remove:Vec<Uuid>=jobs.iter().filter(|(id,j)|j.task.is_finished()||!configs.iter().any(|c|&c.id==*id&&c.channel==j.config.channel)).map(|(id,_)|*id).collect();
           for id in remove {if let Some(job)=jobs.remove(&id){job.task.abort();let _=job.task.await;db.execute("UPDATE subscriptions SET active_viewers=0,status=CASE WHEN expires_at<=now() THEN 'expired' ELSE 'paused' END,runtime_at=now() WHERE id=$1",&[&id]).await?;event(&db,id,"info","Viewer connections stopped.").await;}}
+          for config in &configs {if let Some(job)=jobs.get_mut(&config.id){if &job.config!=config{job.config=config.clone();let _=job.config_tx.send(config.clone());}}}
           let mut used:i32=jobs.values().map(|j|j.config.target).sum();
           for config in configs {if jobs.contains_key(&config.id){continue;} if used+config.target>cap {db.execute("UPDATE subscriptions SET status='capacity_limit',active_viewers=0,runtime_at=now(),last_error='Worker capacity reached. Try again later.' WHERE id=$1",&[&config.id]).await?;continue;}
-           used+=config.target;let runtime=Arc::new(Runtime::new());let task=tokio::spawn(run_job(config.clone(),runtime.clone(),db.clone(),settings_rx.clone()));jobs.insert(config.id,Job{config,task,runtime});
+           used+=config.target;let runtime=Arc::new(Runtime::new());let (config_tx,config_rx)=watch::channel(config.clone());let task=tokio::spawn(run_job(config.clone(),runtime.clone(),db.clone(),settings_rx.clone(),config_rx));jobs.insert(config.id,Job{config,config_tx,task,runtime});
           }
           for (id,job) in &jobs {let count=job.runtime.count.load(Ordering::Relaxed);let observed=job.runtime.observed.load(Ordering::Relaxed);let observed=if observed<0{None}else{Some(observed)};let mut status=job.runtime.status.lock().await.clone();let error=job.runtime.error.lock().await.clone();if count==0&&error.is_some()&&status=="ramping"{status="connection_error".into();}else if count>=job.config.target {status="running".into();}let live=*job.runtime.live.lock().await;
            db.execute("UPDATE subscriptions SET active_viewers=$1,observed_viewers=$2,status=$3,last_error=$4,stream_live=$5,runtime_at=now() WHERE id=$6",&[&count,&observed,&status,&error,&live,&id]).await?;
@@ -395,4 +531,58 @@ async fn main() -> Result<()> {
         db.execute("UPDATE subscriptions SET active_viewers=0,status='worker_offline',runtime_at=now() WHERE id=$1",&[&id]).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linear_ramp_is_a_straight_line() {
+        for step in 0..=10 {
+            let k = step as f64 / 10.0;
+            assert!((ramp_curve(0.0, k) - k).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn smoothstep_ramp_starts_and_ends_gently() {
+        assert_eq!(ramp_curve(1.0, 0.0), 0.0);
+        assert!((ramp_curve(1.0, 1.0) - 1.0).abs() < 1e-9);
+        // At the quarter point a smoothstep is well behind a straight line.
+        assert!(ramp_curve(1.0, 0.25) < ramp_curve(0.0, 0.25));
+        let mut previous = 0.0;
+        for step in 0..=20 {
+            let value = ramp_curve(1.0, step as f64 / 20.0);
+            assert!(value >= previous, "ramp must be monotonic");
+            previous = value;
+        }
+    }
+
+    #[test]
+    fn fluctuation_stays_in_bounds_and_moves() {
+        let amplitude = 0.05;
+        let mut rng = 42u64;
+        let mut drift = 0.0f64;
+        let mut changed = 0;
+        for _ in 0..2000 {
+            let next = fluctuate(&mut rng, drift, amplitude);
+            assert!(next.abs() <= amplitude + 1e-9, "drift {next} left the band");
+            if (next - drift).abs() > 1e-9 {
+                changed += 1;
+            }
+            drift = next;
+        }
+        assert!(changed > 50, "fluctuation barely moved ({changed} steps)");
+    }
+
+    #[test]
+    fn zero_amplitude_disables_fluctuation() {
+        let mut rng = 7u64;
+        let mut drift = 0.0;
+        for _ in 0..1000 {
+            drift = fluctuate(&mut rng, drift, 0.0);
+            assert_eq!(drift, 0.0);
+        }
+    }
 }

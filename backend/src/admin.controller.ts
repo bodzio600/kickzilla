@@ -19,6 +19,8 @@ const settings = z.strictObject({
   proxy_attempts: z.number().int().min(1).max(5),
   provider_timeout_seconds: z.number().int().min(3).max(30),
   channel_check_seconds: z.number().int().min(5).max(120),
+  fluctuation_percent: z.number().int().min(0).max(20),
+  ramp_ease_percent: z.number().int().min(0).max(100),
 });
 
 @Controller("api/admin")
@@ -29,7 +31,7 @@ export class AdminController {
   @Get("settings")
   async settings() {
     const result = await this.db.pool.query(
-      "SELECT proxy_attempts, provider_timeout_seconds, channel_check_seconds, updated_at FROM app_settings WHERE id='worker'",
+      "SELECT proxy_attempts, provider_timeout_seconds, channel_check_seconds, fluctuation_percent, ramp_ease_percent, updated_at FROM app_settings WHERE id='worker'",
     );
     return result.rows[0];
   }
@@ -39,9 +41,16 @@ export class AdminController {
     const values = parse(settings, body);
     const result = await this.db.pool.query(
       `UPDATE app_settings SET proxy_attempts=$1, provider_timeout_seconds=$2,
-       channel_check_seconds=$3, updated_at=now() WHERE id='worker'
-       RETURNING proxy_attempts, provider_timeout_seconds, channel_check_seconds, updated_at`,
-      [values.proxy_attempts, values.provider_timeout_seconds, values.channel_check_seconds],
+       channel_check_seconds=$3, fluctuation_percent=$4, ramp_ease_percent=$5,
+       updated_at=now() WHERE id='worker'
+       RETURNING proxy_attempts, provider_timeout_seconds, channel_check_seconds, fluctuation_percent, ramp_ease_percent, updated_at`,
+      [
+        values.proxy_attempts,
+        values.provider_timeout_seconds,
+        values.channel_check_seconds,
+        values.fluctuation_percent,
+        values.ramp_ease_percent,
+      ],
     );
     return result.rows[0];
   }

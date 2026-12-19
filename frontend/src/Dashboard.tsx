@@ -78,11 +78,20 @@ export function Dashboard({
     }
   }, []);
   useEffect(() => {
-    void refresh();
-    const t = setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 5000);
-    return () => clearInterval(t);
+    // Live dashboard: re-fetch every 2s, but chain the next tick after the
+    // previous refresh settles so a slow request never piles up overlapping
+    // calls. Pauses while the tab is hidden, resumes on focus.
+    let active = true;
+    let timer = 0;
+    const tick = async () => {
+      if (!document.hidden) await refresh();
+      if (active) timer = window.setTimeout(tick, 2000);
+    };
+    void tick();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [refresh]);
   useEffect(() => {
     setMobile(false);
@@ -341,7 +350,7 @@ export function Dashboard({
                         <ViewerChart samples={samples} />
                         <div className="chart-caption">
                           <span className="status-dot online" /> Actual session
-                          metrics · Updated every 5 seconds
+                          metrics · Live
                         </div>
                       </div>
                       <ViewerControls

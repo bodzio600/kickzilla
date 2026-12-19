@@ -155,27 +155,73 @@ export function StatusBadge({ status }: { status: string }) {
   );
 }
 export function ViewerChart({ samples }: { samples: Sample[] }) {
-  const peak = Math.max(
+  // Dual axis: the left scale is the worker's own connections (tens), the
+  // right scale is the channel's real viewer count from the Kick API
+  // (thousands). Two magnitudes this far apart can't share one axis without
+  // flattening the connection line, so each series is drawn against its own.
+  const connectionsPeak = Math.max(
     10,
-    ...samples.map((s) => Math.max(s.active_viewers, s.observed_viewers || 0)),
+    ...samples.map((s) => s.active_viewers || 0),
   );
-  const points = (key: "active_viewers" | "observed_viewers") =>
-    samples
-      .map(
-        (s, i) =>
-          `${32 + (i * 648) / Math.max(1, samples.length - 1)},${180 - ((s[key] || 0) / peak) * 145}`,
-      )
+  const viewersPeak = Math.max(
+    1,
+    ...samples.map((s) => s.observed_viewers || 0),
+  );
+  const left = 34,
+    right = 662,
+    top = 35,
+    bottom = 180;
+  const x = (i: number) =>
+    left + (i * (right - left)) / Math.max(1, samples.length - 1);
+  const y = (value: number, max: number) =>
+    bottom - (Math.min(Math.max(value, 0), max) / max) * (bottom - top);
+  // Nulls are skipped, not drawn as 0 — otherwise the line dives to the
+  // baseline between samples that simply had no reading.
+  const line = (values: (number | null)[], max: number) =>
+    values
+      .map((v, i) => (v == null ? null : `${x(i)},${y(v, max)}`))
+      .filter((p): p is string => p !== null)
       .join(" ");
+  const connectionsLine = line(
+    samples.map((s) => s.active_viewers || 0),
+    connectionsPeak,
+  );
+  const viewersLine = line(
+    samples.map((s) => s.observed_viewers),
+    viewersPeak,
+  );
+  // Session summary: how many viewers we added (worker connections), how many
+  // the channel had organically (Kick total minus ours) and the Kick total.
+  const added = samples.map((s) => s.active_viewers || 0);
+  const total = samples.map((s) => s.observed_viewers);
+  const organic = samples.map((s) =>
+    s.observed_viewers == null
+      ? null
+      : Math.max(0, s.observed_viewers - (s.active_viewers || 0)),
+  );
+  const peak = (values: (number | null)[]) =>
+    Math.max(0, ...values.filter((v): v is number => v != null));
+  const avg = (values: (number | null)[]) => {
+    const seen = values.filter((v): v is number => v != null);
+    return seen.length
+      ? Math.round(seen.reduce((a, b) => a + b, 0) / seen.length)
+      : 0;
+  };
+  const summary = [
+    { label: "Added (ours)", values: added, tone: "added" },
+    { label: "Organic (Kick)", values: organic, tone: "organic" },
+    { label: "Total on Kick", values: total, tone: "total" },
+  ];
   return (
     <div className="chart">
       <div className="chart-legend">
         <span>
           <i />
-          Connected sessions
+          Worker connections
         </span>
         <span className="observed">
           <i />
-          Reported channel viewers
+          Real viewers (Kick API)
         </span>
       </div>
       {samples.length < 2 ? (
@@ -186,10 +232,19 @@ export function ViewerChart({ samples }: { samples: Sample[] }) {
         </div>
       ) : (
         <>
+          <div className="chart-summary">
+            {summary.map(({ label, values, tone }) => (
+              <div key={label} className={`chart-stat ${tone}`}>
+                <span>{label}</span>
+                <strong>{peak(values)}</strong>
+                <small>peak · {avg(values)} avg</small>
+              </div>
+            ))}
+          </div>
           <svg
             viewBox="0 0 720 210"
             role="img"
-            aria-label="Actual viewer connections over time"
+            aria-label="Worker connections and real channel viewers over time"
           >
             <defs>
               <linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1">
@@ -200,32 +255,46 @@ export function ViewerChart({ samples }: { samples: Sample[] }) {
             {[0, 1, 2, 3].map((n) => (
               <g key={n}>
                 <line
-                  x1="32"
-                  x2="690"
-                  y1={35 + n * 48}
-                  y2={35 + n * 48}
+                  x1={left}
+                  x2={right}
+                  y1={top + n * 48}
+                  y2={top + n * 48}
                   stroke="#263027"
                   strokeDasharray="3 5"
                 />
-                <text x="3" y={39 + n * 48} fill="#78857b" fontSize="11">
-                  {Math.round(peak * (1 - n / 3))}
+                <text
+                  x={left - 6}
+                  y={39 + n * 48}
+                  textAnchor="end"
+                  fill="#9df17b"
+                  fontSize="11"
+                >
+                  {Math.round(connectionsPeak * (1 - n / 3))}
+                </text>
+                <text
+                  x={right + 8}
+                  y={39 + n * 48}
+                  fill="#8c9fa7"
+                  fontSize="11"
+                >
+                  {Math.round(viewersPeak * (1 - n / 3))}
                 </text>
               </g>
             ))}
             <polygon
-              points={`32,180 ${points("active_viewers")} 680,180`}
+              points={`${left},${bottom} ${connectionsLine} ${right},${bottom}`}
               fill="url(#chartFill)"
             />
             <polyline
-              points={points("active_viewers")}
+              points={connectionsLine}
               fill="none"
               stroke="#53fc18"
               strokeWidth="2.5"
               strokeLinejoin="round"
             />
-            {samples.some((s) => s.observed_viewers !== null) && (
+            {viewersLine && (
               <polyline
-                points={points("observed_viewers")}
+                points={viewersLine}
                 fill="none"
                 stroke="#8c9fa7"
                 strokeWidth="2"

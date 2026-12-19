@@ -57,6 +57,7 @@ export async function api<T = any>(
   const r = await fetch("/api" + path, {
     method,
     credentials: "same-origin",
+    cache: "no-store",
     headers: body ? { "Content-Type": "application/json" } : {},
     body: body ? JSON.stringify(body) : undefined,
   });

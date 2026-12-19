@@ -71,7 +71,7 @@ Point a separately configured HTTPS reverse proxy for that domain to `http://127
 
 ### Administration
 
-The Administration link appears in the dashboard for accounts with `users.is_admin = true`. The panel lists accounts, starts or pauses active subscriptions, and closes or reopens support tickets. Worker settings are stored in `app_settings`. The worker refreshes them every three seconds. The provider timeout applies to HTTP requests and WebSocket setup. The channel check interval controls how often a running subscription looks up its stream.
+The Administration link appears in the dashboard for accounts with `users.is_admin = true`. The panel lists accounts, starts or pauses active subscriptions, and closes or reopens support tickets. Worker settings are stored in `app_settings`. The worker refreshes them every three seconds. The provider timeout applies to HTTP requests and WebSocket setup. The channel check interval controls how often a running subscription looks up its stream. The viewer fluctuation is the maximum number of connections the count drifts above or below the target once the ramp finishes (`0` disables it), and the ramp ease-in strength makes the ramp start gently and accelerate instead of climbing at a constant rate.
 
 To grant access to an existing account, set its role from PostgreSQL using its exact login email:
 

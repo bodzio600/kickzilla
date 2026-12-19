@@ -7,7 +7,11 @@ edition = "2021"
 tokio = { version = "1", features = ["full"] }
 tokio-postgres = { version = "0.7", features = ["with-uuid-1"] }
 uuid = { version = "1", features = ["v4"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "socks"] }
+# wreq = curl_cffi equivalent for Rust: Chrome TLS/HTTP2 fingerprint
+# impersonation (BoringSSL), so Kick's bot detection does not 403 us.
+wreq = { version = "0.16", features = ["cookies", "gzip", "brotli", "zstd", "json", "socks"] }
+wreq-util = "0.2"
+url = "2"
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 serde_json = "1"

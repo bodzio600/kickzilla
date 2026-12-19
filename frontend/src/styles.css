@@ -915,6 +915,7 @@ input[type="range"] {
   grid-template-columns: minmax(0, 1.3fr) minmax(320px, 1fr);
   gap: 22px;
   margin-bottom: 24px;
+  align-items: start;
 }
 .dashboard-grid .panel {
   padding: 23px;
@@ -946,6 +947,40 @@ input[type="range"] {
 }
 .chart-legend .observed i {
   background: #8c9fa7;
+}
+.chart-summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 0 0 14px;
+}
+.chart-stat {
+  border: 1px solid #263329;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chart-stat span {
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #7f967f;
+}
+.chart-stat strong {
+  font-size: 20px;
+  color: #d9ecd6;
+}
+.chart-stat small {
+  font-size: 9px;
+  color: #6e8475;
+}
+.chart-stat.added strong {
+  color: #53fc18;
+}
+.chart-stat.total strong {
+  color: #8c9fa7;
 }
 .chart > svg {
   width: 100%;

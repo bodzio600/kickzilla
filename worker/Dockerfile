@@ -1,6 +1,14 @@
 # syntax=docker/dockerfile:1
-FROM rust:1.93-slim-bookworm AS build
+FROM rust:1.98-slim-bookworm AS build
 WORKDIR /build
+# BoringSSL (btls-sys, used by wreq for the Chrome TLS fingerprint) is built
+# from source: cmake + C++ toolchain + perl + Go >= 1.21 + libclang (bindgen).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl cmake make g++ perl ninja-build clang libclang-dev git \
+    && ARCH=$(dpkg --print-architecture) \
+    && curl -fsSL https://go.dev/dl/go1.24.5.linux-${ARCH}.tar.gz | tar -C /usr/local -xz \
+    && rm -rf /var/lib/apt/lists/*
+ENV PATH=/usr/local/go/bin:$PATH
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

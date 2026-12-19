@@ -2,7 +2,7 @@
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use percent_encoding::percent_decode_str;
-use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
+use url::Url;
 use std::{
     collections::HashSet,
     env,
@@ -11,7 +11,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -111,42 +110,6 @@ where
     }
 }
 
-pub async fn send(request: RequestBuilder, proxied: bool) -> Result<Response, AttemptError> {
-    let response = request.send().await.map_err(|error| {
-        let error = error.without_url();
-        let message = if error.is_timeout() {
-            "Provider request timed out."
-        } else if error.is_connect() {
-            "Provider connection failed. Check the network and proxy configuration."
-        } else {
-            "Provider request failed. Check the network and proxy configuration."
-        };
-        let failure = anyhow::anyhow!(message);
-        if error.is_builder() || error.is_redirect() {
-            AttemptError::Stop(failure)
-        } else {
-            AttemptError::Retry(failure)
-        }
-    })?;
-    if proxied && response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-        return Err(AttemptError::Retry(anyhow::anyhow!(
-            "Proxy authentication failed (HTTP 407)."
-        )));
-    }
-    Ok(response)
-}
-
-pub fn http(proxy: Option<&Url>, timeout: Duration) -> Result<Client> {
-    let mut builder = Client::builder()
-        .user_agent("kickzilla/1.0")
-        .timeout(timeout)
-        .no_proxy();
-    if let Some(url) = proxy {
-        builder = builder
-            .proxy(reqwest::Proxy::all(url.as_str()).context("Invalid HTTP proxy configuration.")?);
-    }
-    builder.build().context("Could not initialize HTTP client.")
-}
 fn credentials(url: &Url) -> (String, String) {
     (
         percent_decode_str(url.username())
