@@ -18,7 +18,7 @@ Requires Docker Engine, Docker Compose v2+, Bash, `flock`, Python 3 and internet
 
 This creates missing `.env` files with a new random database password, validates Compose, builds all three application images and waits for service health checks. Existing environment files and database data are preserved. A file lock prevents concurrent starts. The first build downloads dependencies; subsequent builds reuse Docker and BuildKit caches. `node_modules` and Rust `target` directories are not copied from the host.
 
-Open the website and create your own account. No default administrator or shared login exists.
+Open the website and create your own account. New accounts start with standard access.
 
 ```bash
 docker compose ps
@@ -67,7 +67,17 @@ FRONTEND_PORT=3100
 
 Point a separately configured HTTPS reverse proxy for that domain to `http://127.0.0.1:3100`, then run `./run.sh`. Nginx accepts the domain without rebuilding the frontend. `APP_URL` configures the accepted browser origin; it does not provision DNS, TLS certificates or a proxy. The frontend calls the relative `/api` path on either a port or domain, so no browser API URL needs changing.
 
-`frontend/.env` is intentionally free of secrets; the production UI uses same-origin API requests. Runtime worker settings belong in `worker/.env`. Database credentials are injected into backend and worker by Compose.
+`frontend/.env` is intentionally free of secrets; the production UI uses same-origin API requests. Provider endpoints and credentials are configured in `worker/.env`. Database credentials are injected into backend and worker by Compose.
+
+### Administration
+
+The Administration link appears in the dashboard for accounts with `users.is_admin = true`. The panel lists accounts, starts or pauses active subscriptions, and closes or reopens support tickets. Worker settings are stored in `app_settings`. The worker refreshes them every three seconds. The provider timeout applies to HTTP requests and WebSocket setup. The channel check interval controls how often a running subscription looks up its stream.
+
+To grant access to an existing account, set its role from PostgreSQL using its exact login email:
+
+```sql
+UPDATE users SET is_admin = true WHERE email = 'owner@example.test';
+```
 
 ## Available functions
 
@@ -78,9 +88,19 @@ Point a separately configured HTTPS reverse proxy for that domain to `http://127
 - Separate Rust worker with stream detection, WebSocket sessions, reconnects, connection metrics, runtime heartbeat and error reporting.
 - Real connection history, provider-reported channel count, activity log and JSON export.
 - Persistent support requests and service status page.
-- Egg / Mega Kaiju / Atomic King catalogue adapted from the reference: $12 / $39 / $99 monthly.
+- Egg / Mega Kaiju / Atomic King catalogue adapted from the reference: $9 / $24 / $58 for 30 days or $3 / $8 / $24 for 7 days.
 
-**Chat bot and follow bot are unavailable.** Their controls are disabled and their status is visible on the site and dashboard. **Paid checkout is not configured** and returns an explicit unavailable response without taking a payment. Support requests are stored locally; email delivery and automatic replies are not configured.
+**Chat bot and follow bot are unavailable.** Their controls are disabled and their status is visible on the site and dashboard. Checkout requires Stripe configuration. Support requests are stored locally; email delivery and automatic replies are not configured.
+
+### Stripe Checkout
+
+Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in the root .env, then run ./run.sh. Start with a Stripe test secret. Hosted Checkout requires no browser key. APP_URL must match the browser origin. For local testing, use the Stripe CLI on the Docker host with the same Stripe account.
+
+    stripe listen --forward-to http://127.0.0.1:8100/api/billing/webhook
+
+Use the signing secret printed by that listener. For live operation configure a public HTTPS endpoint at /api/billing/webhook with its own signing secret and checkout.session.completed, checkout.session.expired and checkout.session.async_payment_succeeded. LAN addresses cannot receive Stripe webhooks directly.
+
+The cart holds one prepaid plan. A successful live payment replaces the trial and grants a paused plan. Test payments only create test history. No automatic renewals or automated refunds. Run the offline checkout test with docker compose exec -T backend node < tests/billing.cjs.
 
 ### Viewer engine and provider access
 
@@ -97,9 +117,9 @@ The existing proxy lists were copied from the old application's `backend/proxies
 - `worker/proxies/default.txt`: channel API requests and the fallback connection list.
 - `worker/proxies/tokens.txt`: token and WebSocket connections; falls back to `default.txt` when empty.
 
-Each token request and its WebSocket use the same selected proxy. Entries rotate in file order. Supported forms are `http://user:password@host:port`, `https://user:password@host:port`, `socks5://user:password@host:port` and `socks5h://user:password@host:port`. A URL without a scheme uses HTTP. `localhost` explicitly selects a direct connection, as in the old application; blank lines and `#` comments are ignored. SOCKS5 names are resolved through the proxy.
+Each token request and its WebSocket use the same selected proxy. Starting entries rotate in file order. On a connection failure, the worker tries the next entry up to the configured attempt limit, using each route at most once per operation. Provider HTTP errors such as 403 and 429 are reported directly. Supported forms are `http://user:password@host:port`, `https://user:password@host:port`, `socks5://user:password@host:port` and `socks5h://user:password@host:port`. A URL without a scheme uses HTTP. `localhost` explicitly selects a direct connection. Blank lines and `#` comments are ignored.
 
-Lists are read when a new channel request or connection attempt is made. Existing sockets keep their original proxy until reconnection. There is no silent direct fallback for a failing configured proxy. Edit both files and restart the worker if you need all existing sockets to pick up a change immediately.
+Lists are read when a new channel request or connection attempt is made. Existing sockets pick up changes when they reconnect. A direct route is attempted when the effective list is empty or explicitly includes `localhost`.
 
 Real lists are ignored by Git and excluded from the Docker build context and image. Compose mounts the directory read-only into the worker. Files use mode `0640` and the directory uses `0750`; the non-root worker has the root group only to read these configuration files. Proxy URLs and credentials are not returned by the API or included in error messages. Both lists are included in private backups. The committed `*.example.txt` files contain comments only; `run.sh` creates missing private files from those examples on a fresh checkout.
 

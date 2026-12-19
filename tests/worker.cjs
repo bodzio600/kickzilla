@@ -4,7 +4,7 @@ const { randomUUID } = require("node:crypto");
 const db = new Pool({ connectionString: process.env.DATABASE_URL });
 const email = `worker-smoke-${randomUUID()}@example.test`;
 let cookie, id;
-async function request(path, method = "GET", body) {
+async function request(path, method = "GET", body, expectedStatus) {
   const r = await fetch("http://backend:8100/api" + path, {
     method,
     headers: {
@@ -16,11 +16,12 @@ async function request(path, method = "GET", body) {
   const d = await r.json();
   if (r.headers.get("set-cookie"))
     cookie = r.headers.get("set-cookie").split(";")[0];
-  assert.ok(r.ok, JSON.stringify(d));
+  if (expectedStatus) assert.equal(r.status, expectedStatus, JSON.stringify(d));
+  else assert.ok(r.ok, JSON.stringify(d));
   return d;
 }
-async function waitFor(check, label) {
-  const end = Date.now() + 45000;
+async function waitFor(check, label, timeoutMs = 45000) {
+  const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     if (await check()) return;
     await new Promise((r) => setTimeout(r, 1000));
@@ -33,11 +34,27 @@ async function sub() {
 }
 (async () => {
   try {
+    await request("/admin/settings", "GET", undefined, 401);
     await request("/auth/register", "POST", {
       email,
       password: "Worker-test-password-2026!",
       displayName: "Worker Test",
     });
+    await request("/admin/settings", "GET", undefined, 403);
+    await request("/admin/settings", "PATCH", {}, 403);
+    await db.query("UPDATE users SET is_admin=true WHERE email=$1", [email]);
+    assert.equal((await request("/auth/me")).is_admin, true);
+    const users = await request("/admin/users");
+    assert.ok(users.items.some((user) => user.email === email && user.is_admin));
+    assert.ok(users.items.every((user) => !("password_hash" in user)));
+    const ticket = await request("/tickets", "POST", {
+      subject: "Proxy smoke test",
+      message: "Verify administrator ticket actions.",
+    });
+    await request("/admin/tickets/" + ticket.id, "PATCH", { status: "closed" });
+    assert.equal((await request("/admin/tickets")).items[0].status, "closed");
+    await request("/admin/tickets/" + ticket.id, "PATCH", { status: "open" });
+    assert.equal((await request("/admin/tickets")).items[0].status, "open");
     const s = await request("/subscriptions/trial", "POST", {
       channel: "mock_channel",
     });
@@ -56,8 +73,21 @@ async function sub() {
     const proxyMetrics=await (await fetch('http://proxy:8888/metrics')).json();
     assert.ok(proxyMetrics.httpRequests>=3);
     assert.ok(proxyMetrics.connectRequests>=2);
-    assert.equal(proxyMetrics.authFailures,0);
+    assert.ok(proxyMetrics.authFailures >= 2);
     assert.equal(metrics.open, 2);
+    const originalSettings = await request("/admin/settings");
+    const settings = {
+      proxy_attempts: originalSettings.proxy_attempts,
+      provider_timeout_seconds: originalSettings.provider_timeout_seconds,
+      channel_check_seconds: 5,
+    };
+    await request("/admin/settings", "PATCH", { ...settings, proxy_attempts: 0 }, 400);
+    await request("/admin/settings", "PATCH", settings);
+    assert.equal((await request("/admin/settings")).channel_check_seconds, 5);
+    await fetch("http://mock:8080/offline");
+    await waitFor(async () => (await sub()).status === "waiting_for_live", "live settings reload", 18000);
+    await fetch("http://mock:8080/online");
+    await waitFor(async () => (await sub()).active_viewers === 2, "resume after settings reload");
     await request("/subscriptions/" + id, "PATCH", { targetViewers: 1 });
     await waitFor(async () => (await sub()).active_viewers === 1, "scale down");
     await fetch("http://mock:8080/offline");
@@ -72,7 +102,8 @@ async function sub() {
       async () => (await sub()).active_viewers === 1,
       "resume on live",
     );
-    await request("/subscriptions/" + id, "PATCH", { desiredState: "paused" });
+    assert.ok((await request("/admin/subscriptions")).items.some((sub) => sub.id === id));
+    await request("/admin/subscriptions/" + id, "PATCH", { desiredState: "paused" });
     await waitFor(
       async () =>
         (await sub()).status === "paused" && (await sub()).active_viewers === 0,
@@ -97,8 +128,9 @@ async function sub() {
       [id],
     );
     await waitFor(async () => (await sub()).status === "expired", "expiry");
+    await request("/admin/subscriptions/" + id, "PATCH", { desiredState: "running" }, 404);
     console.log(
-      "PASS: Rust worker connects through authenticated HTTP proxy for API, token and WebSocket, handshakes, scales, disconnects offline, resumes, pauses, cleans sockets, reports HTTP errors and expires jobs against local mock only.",
+      "PASS: Admin access, settings validation and live reload, ticket actions, proxy failover, authenticated WebSocket connections, scaling, pausing, provider errors and expiry against local mocks.",
     );
   } finally {
     await db.query("DELETE FROM users WHERE email=$1", [email]);

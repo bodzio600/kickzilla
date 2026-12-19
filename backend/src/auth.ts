@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -15,7 +16,7 @@ import { promisify } from "node:util";
 import { Database } from "./database";
 const scrypt = promisify(scryptCallback);
 export type AuthRequest = Request & {
-  user: { id: string; email: string; display_name: string };
+  user: { id: string; email: string; display_name: string; is_admin: boolean };
 };
 export const digest = (v: string) =>
   createHash("sha256").update(v).digest("hex");
@@ -60,12 +61,21 @@ export class SessionGuard implements CanActivate {
     if (!token || !/^[a-f0-9]{64}$/.test(token))
       throw new UnauthorizedException("Please sign in.");
     const result = await this.db.pool.query(
-      "SELECT u.id,u.email,u.display_name FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()",
+      "SELECT u.id,u.email,u.display_name,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()",
       [digest(token)],
     );
     if (!result.rowCount)
       throw new UnauthorizedException("Your session has expired.");
     req.user = result.rows[0];
+    return true;
+  }
+}
+
+@Injectable()
+export class AdminGuard implements CanActivate {
+  canActivate(ctx: ExecutionContext) {
+    if (!ctx.switchToHttp().getRequest<AuthRequest>().user?.is_admin)
+      throw new ForbiddenException("Administrator access is required.");
     return true;
   }
 }

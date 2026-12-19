@@ -341,6 +341,48 @@ input[type="range"] {
 .form-stack .notice {
   margin: 0;
 }
+.admin-tabs,
+.admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.admin-tabs {
+  margin-bottom: 20px;
+}
+.admin-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 16px;
+}
+.admin-table-scroll {
+  overflow-x: auto;
+}
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.admin-table th,
+.admin-table td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid #303d32;
+  font-size: 13px;
+}
+.admin-table th {
+  color: #b4c0b6;
+}
+.admin-table td {
+  overflow-wrap: anywhere;
+}
+.admin-table-scroll + .admin-toolbar {
+  margin-top: 16px;
+}
+.admin-ticket-message {
+  width: clamp(180px, 30vw, 460px);
+  white-space: pre-wrap;
+}
 .range-label {
   display: flex;
   align-items: center;

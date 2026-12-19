@@ -1,16 +1,22 @@
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import { Module } from "@nestjs/common";
-import { json, Request, Response, NextFunction } from "express";
+import { Billing } from "./billing";
+import { raw, json, Request, Response, NextFunction } from "express";
 import { rateLimit } from "express-rate-limit";
 import { Database } from "./database";
-import { SessionGuard } from "./auth";
+import { AdminGuard, SessionGuard } from "./auth";
 import { AppController } from "./app.controller";
-@Module({ controllers: [AppController], providers: [Database, SessionGuard] })
+import { AdminController } from "./admin.controller";
+@Module({
+  controllers: [AppController, Billing, AdminController],
+  providers: [Database, SessionGuard, AdminGuard],
+})
 class AppModule {}
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required.");
   const app = await NestFactory.create(AppModule, { bodyParser: false });
+  app.use("/api/billing/webhook", raw({ type: "application/json" }));
   app.use(json({ limit: "16kb" }));
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader("X-Content-Type-Options", "nosniff");

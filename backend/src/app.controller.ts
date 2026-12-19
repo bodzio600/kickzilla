@@ -11,7 +11,7 @@ import {
   Post,
   Req,
   Res,
-  ServiceUnavailableException,
+
   UseGuards,
 } from "@nestjs/common";
 import { Response } from "express";
@@ -41,7 +41,7 @@ const email = z
   .max(254)
   .transform((v) => v.toLowerCase());
 const password = z.string().min(12, "Use at least 12 characters.").max(128);
-function parse<T>(schema: z.ZodType<T>, data: unknown): T {
+export function parse<T>(schema: z.ZodType<T>, data: unknown): T {
   const r = schema.safeParse(data);
   if (!r.success)
     throw new BadRequestException(
@@ -103,7 +103,7 @@ export class AppController {
       throw e;
     }
     await issueSession(this.db, res, id);
-    return { id, email: b.email, display_name: b.displayName };
+    return { id, email: b.email, display_name: b.displayName, is_admin: false };
   }
   @Post("auth/login") @HttpCode(200) async login(
     @Body() body: unknown,
@@ -125,7 +125,12 @@ export class AppController {
     if (!user || !valid)
       throw new HttpException("Email or password is incorrect.", 401);
     await issueSession(this.db, res, user.id);
-    return { id: user.id, email: user.email, display_name: user.display_name };
+    return {
+      id: user.id,
+      email: user.email,
+      display_name: user.display_name,
+      is_admin: user.is_admin,
+    };
   }
   @Get("auth/me") @UseGuards(SessionGuard) me(@Req() req: AuthRequest) {
     return req.user;
@@ -327,14 +332,6 @@ export class AppController {
       [id, req.user.id],
     );
     return r.rows.reverse();
-  }
-  @Post("billing/checkout") @UseGuards(SessionGuard) checkout(
-    @Body() body: unknown,
-  ) {
-    parse(z.object({ planId: z.enum(["egg", "mega", "atomic"]) }), body);
-    throw new ServiceUnavailableException(
-      "Payments are not configured. No payment has been taken. Contact support to request a plan.",
-    );
   }
   @Get("tickets") @UseGuards(SessionGuard) async tickets(
     @Req() req: AuthRequest,

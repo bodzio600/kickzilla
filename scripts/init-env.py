@@ -5,7 +5,7 @@ import secrets
 import os
 root = Path(__file__).resolve().parents[1]
 files = {
- '.env': '# Local configuration. Never commit this file.\nCOMPOSE_PROJECT_NAME=kickzilla\nFRONTEND_PORT=3100\nAPI_PORT=8100\nFRONTEND_BIND=127.0.0.1\nPOSTGRES_DB=kickzilla\nPOSTGRES_USER=kickzilla\nPOSTGRES_PASSWORD=' + secrets.token_hex(32) + '\nAPP_URL=http://localhost:3100\nCOOKIE_SECURE=false\n',
+ '.env': '# Local configuration. Never commit this file.\nCOMPOSE_PROJECT_NAME=kickzilla\nFRONTEND_PORT=3100\nAPI_PORT=8100\nFRONTEND_BIND=127.0.0.1\nPOSTGRES_DB=kickzilla\nPOSTGRES_USER=kickzilla\nPOSTGRES_PASSWORD=' + secrets.token_hex(32) + '\nAPP_URL=http://localhost:3100\nCOOKIE_SECURE=false\nSTRIPE_SECRET_KEY=\nSTRIPE_WEBHOOK_SECRET=\n',
  'backend/.env': '# Backend runtime. Database credentials are injected by Compose.\nNODE_ENV=production\n',
  'worker/.env': '# Live worker. No connections start until requested from the dashboard.\nRUST_LOG=info\nKICK_HTTP_BASE=https://kick.com\nKICK_WS_BASE=wss://websockets.kick.com\nKICK_CLIENT_TOKEN=\nMAX_TOTAL_VIEWERS=600\nPROXY_DIR=/app/proxies\n',
  'frontend/.env': '# Frontend uses the same-origin /api proxy. No secrets belong here.\nVITE_APP_NAME=kickZILLA\n'

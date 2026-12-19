@@ -16,7 +16,7 @@ const fs = require("node:fs");
   const base = process.env.TEST_URL || "http://127.0.0.1:3100";
   try {
     await page.goto(base);
-    await page.getByText("A small start.").waitFor();
+    await page.getByText("Feed your monster.").waitFor();
     await page.screenshot({
       path: "artifacts/landing-desktop.png",
       fullPage: true,
@@ -45,10 +45,9 @@ const fs = require("node:fs");
     await page.getByText("Settings saved.", { exact: false }).waitFor();
     await page.goto(base + "/dashboard/billing");
     await page.getByRole("button", { name: "Choose Mega Kaiju" }).click();
-    await page
-      .getByRole("alert")
-      .filter({ hasText: "Payments are not configured" })
-      .waitFor();
+    await page.getByText("USD $24").waitFor();
+    await page.locator("select").selectOption("7");
+    await page.getByText("USD $8").waitFor();
     await page.goto(base + "/dashboard/support");
     await page.getByLabel("Subject").fill("Browser test");
     await page

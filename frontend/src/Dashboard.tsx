@@ -1,11 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import {
-  Link,
-  NavLink,
-  useLocation,
-  useNavigate,
-  useSearchParams,
-} from "react-router-dom";
+import { Link, NavLink, useLocation, useSearchParams } from "react-router-dom";
 import {
   Activity,
   ArrowDownToLine,
@@ -20,11 +14,13 @@ import {
   Menu,
   Radio,
   Settings,
+  Shield,
   Terminal,
   X,
   Zap,
 } from "lucide-react";
 import { api, DashboardData, Event, Plan, Sample, User } from "./api";
+import { AdminPanel } from "./AdminPanel";
 import {
   Brand,
   Notice,
@@ -151,6 +147,12 @@ export function Dashboard({
               {label}
             </NavLink>
           ))}
+          {(data?.user ?? user).is_admin && (
+            <NavLink to="/dashboard/admin">
+              <Shield size={18} />
+              Administration
+            </NavLink>
+          )}
         </nav>
         <div className="sidebar-bottom">
           <div className="upgrade-card">
@@ -200,8 +202,9 @@ export function Dashboard({
             <span className="breadcrumb">
               Workspace <span>/</span>{" "}
               <b>
-                {navItems.find(([p]) => p === location.pathname)?.[1] ||
-                  "Overview"}
+                {tab === "admin"
+                  ? "Administration"
+                  : navItems.find(([p]) => p === location.pathname)?.[1] || "Overview"}
               </b>
             </span>
           </div>
@@ -405,9 +408,7 @@ export function Dashboard({
                   <ActivityList events={data.events} />
                 </>
               )}
-              {tab === "billing" && (
-                <Billing plans={plans} plan={plan} sub={sub} />
-              )}
+              {tab === "billing" && <Billing plans={plans} sub={sub} />}
               {tab === "support" && <Support />}
               {tab === "settings" && (
                 <SettingsPage
@@ -416,6 +417,10 @@ export function Dashboard({
                   refresh={refresh}
                 />
               )}
+              {tab === "admin" &&
+                (data.user.is_admin ? <AdminPanel /> : (
+                  <Notice error>Administrator access is required.</Notice>
+                ))}
               {![
                 "overview",
                 "viewers",
@@ -423,6 +428,7 @@ export function Dashboard({
                 "billing",
                 "support",
                 "settings",
+                "admin",
               ].includes(tab) && (
                 <Notice>
                   This page does not exist.{" "}
@@ -661,79 +667,199 @@ function ActivityList({
     </div>
   );
 }
+type Order = {
+  id: string;
+  plan: string;
+  days: number;
+  amount: number;
+  status: string;
+  channel: string;
+};
+type HistoryData = { enabled: boolean; test: boolean; orders: Order[] };
 function Billing({
   plans,
-  plan,
   sub,
 }: {
   plans: Plan[];
-  plan: string;
   sub?: DashboardData["subscriptions"][0];
 }) {
-  const [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const [search] = useSearchParams();
-  const navigate = useNavigate();
-  async function choose(id: string) {
-    setBusy(true);
+  const [params, setParams] = useSearchParams();
+  const [cart, setCart] = useState<HistoryData>();
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const [channel, setChannel] = useState(sub?.channel || "");
+  const selected = plans.find((p) => p.id === params.get("plan"));
+  const days = params.get("days") === "7" ? 7 : 30;
+  const order = params.get("order");
+  const pending = cart?.orders.find((o) => o.status === "pending");
+  const result = cart?.orders.find((o) => o.id === order);
+  async function load(id?: string, action = "check") {
     setError("");
+    setBusy(true);
     try {
-      await api("/billing/checkout", "POST", { planId: id });
+      setCart(
+        await api<HistoryData>(
+          id
+            ? "/billing/orders/" + encodeURIComponent(id) + "/" + action
+            : "/billing",
+          id ? "POST" : "GET",
+        ),
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
+  useEffect(() => {
+    void load(order || undefined);
+  }, [order]);
+  async function pay(planId: string, days: number, channel: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await api("/billing/checkout", "POST", {
+        planId,
+        days,
+        channel,
+      });
+      window.location.assign(response.url);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+      api<HistoryData>("/billing")
+        .then(setCart)
+        .catch(() => {});
+    }
+  }
   return (
     <>
       <PageTitle
-        eyebrow="FEED YOUR MONSTER"
-        title="More room to roar."
-        description="Viewer-only plans. Monthly catalogue prices in USD."
-      />
-      <div className="panel current-plan">
-        <div>
-          <span className="eyebrow">CURRENT PLAN</span>
-          <h3>{plan}</h3>
-          <p>
-            {sub
-              ? "Expires " + new Date(sub.expires_at).toLocaleString()
-              : "No active subscription"}
-          </p>
-        </div>
-        {sub && <StatusBadge status={sub.status} />}
-        <Link
-          className="button secondary"
-          to="/dashboard/support?subject=Plan%20request"
-        >
-          Request a plan <ArrowUpRight size={16} />
-        </Link>
-      </div>
-      <PlanCards
-        plans={plans}
-        onChoose={(id) => {
-          if (!busy) void choose(id);
-        }}
+        eyebrow="PLANS & BILLING"
+        title={selected ? "Your cart" : "Choose a plan"}
+        description="One payment in USD. No automatic renewal."
       />
       {error && <Notice error>{error}</Notice>}
-      <Notice>
-        Payments are not configured. Choosing a plan will not charge you or
-        activate a paid subscription.{" "}
-        <button
-          className="inline-link"
-          onClick={() =>
-            navigate(
-              "/dashboard/support?subject=" +
-                encodeURIComponent(
-                  "Plan request: " + (search.get("plan") || "Mega Kaiju"),
-                ),
-            )
-          }
+      {cart && !cart.enabled && (
+        <Notice>
+          Stripe checkout is not configured. You can review your cart before
+          payment.
+        </Notice>
+      )}
+      {cart?.test && <Notice>Stripe test mode · No real charges.</Notice>}
+      {result?.status === "test_paid" && (
+        <Notice>Test payment confirmed. No live plan activated.</Notice>
+      )}
+      {result?.status === "paid" && (
+        <Notice>
+          Payment confirmed. <Link to="/dashboard">Open your dashboard →</Link>
+        </Notice>
+      )}
+      {result?.status === "cancelled" && <Notice>Order cancelled.</Notice>}
+      {pending ? (
+        <div className="panel form-stack">
+          <h3>
+            {params.has("cancel") ? "Checkout interrupted" : "Pending order"}
+          </h3>
+          <p>
+            {pending.plan} · {pending.channel} · {pending.days} days · $
+            {pending.amount / 100}
+          </p>
+          <button
+            className="button primary"
+            disabled={busy}
+            onClick={() => pay(pending.plan, pending.days, pending.channel)}
+          >
+            Resume checkout
+          </button>
+          <button
+            className="button secondary"
+            disabled={busy}
+            onClick={() => load(pending.id)}
+          >
+            Check payment
+          </button>
+          <button
+            className="button secondary"
+            disabled={busy}
+            onClick={() => load(pending.id, "cancel")}
+          >
+            Cancel order
+          </button>
+        </div>
+      ) : selected ? (
+        <form
+          className="panel form-stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void pay(selected.id, days, channel);
+          }}
         >
-          Send a plan request →
-        </button>
-      </Notice>
+          <div className="panel-title">
+            <h2>
+              {selected.icon} {selected.name}
+            </h2>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => setParams({})}
+            >
+              Remove
+            </button>
+          </div>
+          <p>{selected.viewers} connections · 1 channel</p>
+          <label>
+            Channel
+            <input
+              required
+              pattern="[a-zA-Z0-9_][a-zA-Z0-9_\-]{1,24}"
+              placeholder="yourchannel"
+              value={channel}
+              onChange={(e) => setChannel(e.target.value)}
+            />
+          </label>
+          <label>
+            Duration
+            <select
+              value={days}
+              onChange={(e) =>
+                setParams({ plan: selected.id, days: e.target.value })
+              }
+            >
+              <option value="7">7 days · ${selected.weekly}</option>
+              <option value="30">30 days · ${selected.price}</option>
+            </select>
+          </label>
+          <div className="service-row">
+            <b>Total today</b>
+            <h2>USD ${days === 7 ? selected.weekly : selected.price}</h2>
+          </div>
+          <p className="muted">
+            The plan starts after payment and replaces any remaining free trial.
+            Connections stay paused until you start them.
+          </p>
+          <button className="button primary" disabled={busy || !cart?.enabled}>
+            {busy ? "Please wait…" : "Continue to Stripe →"}
+          </button>
+        </form>
+      ) : (
+        <PlanCards plans={plans} onChoose={(plan) => setParams({ plan })} />
+      )}
+      {cart && cart.orders.length > 0 && (
+        <div className="panel">
+          <h3>Order history</h3>
+          {cart.orders.map((o) => (
+            <div className="service-row" key={o.id}>
+              <span>
+                {o.plan} · {o.days} days · {o.channel}
+              </span>
+              <b>
+                ${o.amount / 100} · {o.status}
+              </b>
+            </div>
+          ))}
+        </div>
+      )}
       <Unavailable />
     </>
   );

@@ -159,7 +159,7 @@ async function account() {
     assert.equal(
       (await request("/billing/checkout", "POST", { planId: "mega" }, a.cookie))
         .status,
-      503,
+      catalog.body.availability.payments ? 400 : 503,
     );
     assert.equal(
       (

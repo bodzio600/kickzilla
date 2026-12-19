@@ -84,7 +84,7 @@ export function PlanCards({
           <p>{p.description}</p>
           <div className="price">
             {money(p.price)}
-            <span>/ month</span>
+            <span>/ 30 days · ${p.weekly} per week</span>
           </div>
           <div className="price-allocation">
             <span>

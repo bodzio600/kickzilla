@@ -14,6 +14,8 @@ export class Database implements OnModuleInit, OnModuleDestroy {
       await c.query("BEGIN");
       await c.query("SELECT pg_advisory_xact_lock(8320141)");
       await c.query(readFileSync("migrations/001_initial.sql", "utf8"));
+      await c.query(readFileSync("migrations/002_orders.sql", "utf8"));
+      await c.query(readFileSync("migrations/003_admin_settings.sql", "utf8"));
       await c.query("COMMIT");
     } catch (e) {
       await c.query("ROLLBACK");

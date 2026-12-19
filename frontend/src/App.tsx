@@ -35,7 +35,7 @@ export function App() {
         </div>
       )}
       <Routes>
-        <Route path="/" element={<Landing plans={plans} user={user} />} />
+        <Route path="/" element={<Landing />} />
         <Route
           path="/pricing"
           element={<Pricing plans={plans} user={user} />}
@@ -56,7 +56,14 @@ export function App() {
           path="/register"
           element={
             user ? (
-              <Navigate to={"/dashboard" + location.search} replace />
+              <Navigate
+                to={
+                  (location.search.includes("plan=")
+                    ? "/dashboard/billing"
+                    : "/dashboard") + location.search
+                }
+                replace
+              />
             ) : (
               <Auth key="register" mode="register" onLogin={setUser} />
             )

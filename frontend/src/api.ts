@@ -2,6 +2,7 @@ export type User = {
   id: string;
   email: string;
   display_name: string;
+  is_admin: boolean;
   trial_used?: boolean;
 };
 export type Plan = {
@@ -9,6 +10,7 @@ export type Plan = {
   name: string;
   icon: string;
   price: number;
+  weekly: number;
   viewers: number;
   channels: number;
   description: string;

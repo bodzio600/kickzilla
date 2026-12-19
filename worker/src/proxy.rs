@@ -2,9 +2,11 @@
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use percent_encoding::percent_decode_str;
-use reqwest::{Client, Url};
+use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
 use std::{
-    env, fs,
+    collections::HashSet,
+    env,
+    future::Future,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -22,7 +24,7 @@ use tokio_rustls::{
 use tokio_socks::tcp::Socks5Stream;
 use tokio_tungstenite::{
     client_async_tls_with_config,
-    tungstenite::{client::IntoClientRequest, Message},
+    tungstenite::client::IntoClientRequest,
     MaybeTlsStream, WebSocketStream,
 };
 static NEXT_API: AtomicUsize = AtomicUsize::new(0);
@@ -31,10 +33,10 @@ pub(crate) trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
 type Socket = Box<dyn Transport>;
 
-fn load(name: &str) -> Result<Vec<Option<Url>>> {
+async fn load(name: &str) -> Result<Vec<Option<Url>>> {
     let directory = env::var("PROXY_DIR").unwrap_or("/app/proxies".into());
     let path = std::path::Path::new(&directory).join(name);
-    let contents = match fs::read_to_string(path) {
+    let contents = match tokio::fs::read_to_string(path).await {
         Ok(v) => v,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(_) => bail!("Cannot read proxy configuration file."),
@@ -64,27 +66,80 @@ fn load(name: &str) -> Result<Vec<Option<Url>>> {
         }
         entries.push(Some(url));
     }
+    let mut seen = HashSet::new();
+    entries.retain(|entry| seen.insert(entry.clone()));
     Ok(entries)
 }
-pub fn pick(token: bool) -> Result<Option<Url>> {
+
+pub enum AttemptError {
+    Retry(anyhow::Error),
+    Stop(anyhow::Error),
+}
+
+pub async fn with_rotation<T, F, Fut>(token: bool, max_attempts: usize, mut attempt: F) -> Result<T>
+where
+    F: FnMut(Option<Url>) -> Fut,
+    Fut: Future<Output = std::result::Result<T, AttemptError>>,
+{
     let mut entries = if token {
-        load("tokens.txt")?
+        load("tokens.txt").await?
     } else {
         Vec::new()
     };
     if entries.is_empty() {
-        entries = load("default.txt")?;
+        entries = load("default.txt").await?;
     }
     if entries.is_empty() {
-        return Ok(None);
+        entries.push(None);
     }
     let next = if token { &NEXT_TOKEN } else { &NEXT_API };
-    Ok(entries[next.fetch_add(1, Ordering::Relaxed) % entries.len()].clone())
+    let len = entries.len();
+    let start = next.fetch_add(1, Ordering::Relaxed) % len;
+    let count = max_attempts.min(len);
+    let mut last_error = None;
+    for offset in 0..count {
+        match attempt(entries[(start + offset) % len].clone()).await {
+            Ok(result) => return Ok(result),
+            Err(AttemptError::Stop(error)) => return Err(error),
+            Err(AttemptError::Retry(error)) => last_error = Some(error),
+        }
+    }
+    match last_error {
+        Some(error) if count == 1 => Err(error),
+        Some(error) => bail!("Provider connection failed after {count} routes. Last error: {error}"),
+        None => bail!("No provider routes attempted."),
+    }
 }
-pub fn http(proxy: Option<&Url>) -> Result<Client> {
+
+pub async fn send(request: RequestBuilder, proxied: bool) -> Result<Response, AttemptError> {
+    let response = request.send().await.map_err(|error| {
+        let error = error.without_url();
+        let message = if error.is_timeout() {
+            "Provider request timed out."
+        } else if error.is_connect() {
+            "Provider connection failed. Check the network and proxy configuration."
+        } else {
+            "Provider request failed. Check the network and proxy configuration."
+        };
+        let failure = anyhow::anyhow!(message);
+        if error.is_builder() || error.is_redirect() {
+            AttemptError::Stop(failure)
+        } else {
+            AttemptError::Retry(failure)
+        }
+    })?;
+    if proxied && response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+        return Err(AttemptError::Retry(anyhow::anyhow!(
+            "Proxy authentication failed (HTTP 407)."
+        )));
+    }
+    Ok(response)
+}
+
+pub fn http(proxy: Option<&Url>, timeout: Duration) -> Result<Client> {
     let mut builder = Client::builder()
         .user_agent("kickzilla/1.0")
-        .timeout(Duration::from_secs(15))
+        .timeout(timeout)
         .no_proxy();
     if let Some(url) = proxy {
         builder = builder

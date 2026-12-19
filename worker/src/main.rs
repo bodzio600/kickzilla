@@ -12,13 +12,39 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::Mutex,
+    sync::{watch, Mutex},
     task::{JoinHandle, JoinSet},
-    time::{interval, sleep, timeout},
+    time::{interval, sleep, sleep_until, timeout, Instant},
 };
 use tokio_postgres::{Client as Db, NoTls};
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Error as WebSocketError, Message};
 use uuid::Uuid;
+use proxy::AttemptError;
+
+#[derive(Clone, Copy, PartialEq)]
+struct WorkerSettings {
+    proxy_attempts: usize,
+    provider_timeout: Duration,
+    channel_check_interval: Duration,
+}
+
+impl WorkerSettings {
+    async fn load(db: &Db) -> Result<Self> {
+        let row = db
+            .query_one(
+                "SELECT proxy_attempts, provider_timeout_seconds, channel_check_seconds
+                 FROM app_settings WHERE id='worker'",
+                &[],
+            )
+            .await
+            .context("Could not read worker settings.")?;
+        Ok(Self {
+            proxy_attempts: row.get::<_, i32>(0) as usize,
+            provider_timeout: Duration::from_secs(row.get::<_, i32>(1) as u64),
+            channel_check_interval: Duration::from_secs(row.get::<_, i32>(2) as u64),
+        })
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Config {
@@ -75,14 +101,20 @@ fn http_base() -> String {
 fn ws_base() -> String {
     env::var("KICK_WS_BASE").unwrap_or("wss://websockets.kick.com".into())
 }
-async fn channel_info(channel: &str) -> Result<(i64, Option<i64>, Option<i32>)> {
-    let selected_proxy = proxy::pick(false)?;
-    let http = proxy::http(selected_proxy.as_ref())?;
-    let response = http
-        .get(format!("{}/api/v2/channels/{}", http_base(), channel))
-        .send()
-        .await
-        .context("Provider request failed; check network and proxy configuration.")?;
+async fn channel_info(
+    channel: &str,
+    settings: WorkerSettings,
+) -> Result<(i64, Option<i64>, Option<i32>)> {
+    let url = format!("{}/api/v2/channels/{}", http_base(), channel);
+    let response = proxy::with_rotation(false, settings.proxy_attempts, |selected_proxy| {
+        let url = &url;
+        async move {
+            let http = proxy::http(selected_proxy.as_ref(), settings.provider_timeout)
+                .map_err(AttemptError::Retry)?;
+            proxy::send(http.get(url.as_str()), selected_proxy.is_some()).await
+        }
+    })
+    .await?;
     let code = response.status();
     if !code.is_success() {
         bail!("Channel lookup returned HTTP {code}. No viewer connections were created.");
@@ -95,40 +127,65 @@ async fn channel_info(channel: &str) -> Result<(i64, Option<i64>, Option<i32>)> 
         v["livestream"]["viewer_count"].as_i64().map(|n| n as i32),
     ))
 }
-async fn connection(channel_id: i64, stream_id: i64, runtime: Arc<Runtime>) -> Result<()> {
-    let selected_proxy = proxy::pick(true)?;
-    let http = proxy::http(selected_proxy.as_ref())?;
-    let mut request = http.get(format!(
+async fn connection(
+    channel_id: i64,
+    stream_id: i64,
+    runtime: Arc<Runtime>,
+    settings: WorkerSettings,
+) -> Result<()> {
+    let ws_base = ws_base();
+    let token_url = format!(
         "{}/viewer/v1/token",
-        ws_base()
+        ws_base
             .replacen("wss://", "https://", 1)
             .replacen("ws://", "http://", 1)
-    ));
-    if let Ok(token) = env::var("KICK_CLIENT_TOKEN") {
-        if !token.is_empty() {
-            request = request.header("X-CLIENT-TOKEN", token);
+    );
+    let socket_url = reqwest::Url::parse(&format!("{ws_base}/viewer/v1/connect"))
+        .context("Invalid provider WebSocket URL.")?;
+    let mut socket = proxy::with_rotation(true, settings.proxy_attempts, |selected_proxy| {
+        let token_url = &token_url;
+        let mut socket_url = socket_url.clone();
+        async move {
+            let http = proxy::http(selected_proxy.as_ref(), settings.provider_timeout)
+                .map_err(AttemptError::Retry)?;
+            let mut request = http.get(token_url.as_str());
+            if let Ok(token) = env::var("KICK_CLIENT_TOKEN") {
+                if !token.is_empty() {
+                    request = request.header("X-CLIENT-TOKEN", token);
+                }
+            }
+            let response = proxy::send(request, selected_proxy.is_some()).await?;
+            let code = response.status();
+            if !code.is_success() {
+                return Err(AttemptError::Stop(anyhow::anyhow!(
+                    "Viewer token returned HTTP {code}. Check provider access and KICK_CLIENT_TOKEN."
+                )));
+            }
+            let value: Value = response.json().await.context("Invalid viewer token response.")
+                .map_err(AttemptError::Stop)?;
+            let token = value["data"]["token"].as_str().context("Missing viewer token.")
+                .map_err(AttemptError::Stop)?;
+            socket_url.query_pairs_mut().append_pair("token", token);
+            timeout(
+                settings.provider_timeout,
+                proxy::websocket(&socket_url, selected_proxy.as_ref()),
+            )
+            .await
+            .context("WebSocket connection timed out.")
+            .map_err(AttemptError::Retry)?
+            .map_err(|error| {
+                if let Some(WebSocketError::Http(response)) = error.downcast_ref::<WebSocketError>() {
+                    AttemptError::Stop(anyhow::anyhow!(
+                        "Provider WebSocket returned HTTP {}.",
+                        response.status()
+                    ))
+                } else {
+                    AttemptError::Retry(error)
+                }
+            })
         }
-    }
-    let response = request
-        .send()
-        .await
-        .context("Provider request failed; check network and proxy configuration.")?;
-    let code = response.status();
-    if !code.is_success() {
-        bail!("Viewer token returned HTTP {code}. Check provider access and KICK_CLIENT_TOKEN.");
-    }
-    let v: Value = response.json().await?;
-    let token = v["data"]["token"]
-        .as_str()
-        .context("Missing viewer token.")?;
-    let mut url = reqwest::Url::parse(&format!("{}/viewer/v1/connect", ws_base()))?;
-    url.query_pairs_mut().append_pair("token", token);
-    let mut socket = timeout(
-        Duration::from_secs(15),
-        proxy::websocket(&url, selected_proxy.as_ref()),
-    )
-    .await
-    .context("WebSocket connection timed out.")??;
+    })
+    .await?;
     socket
         .send(Message::Text(
             json!({"type":"channel_handshake","data":{"message":{"channelId":channel_id}}})
@@ -153,15 +210,30 @@ async fn connection(channel_id: i64, stream_id: i64, runtime: Arc<Runtime>) -> R
         }
     }
 }
-async fn run_job(config: Config, runtime: Arc<Runtime>, db: Arc<Db>) {
+async fn run_job(
+    config: Config,
+    runtime: Arc<Runtime>,
+    db: Arc<Db>,
+    mut settings: watch::Receiver<WorkerSettings>,
+) {
     let mut tasks = JoinSet::new();
     let mut last_stream = None;
     let mut last_error = String::new();
-    let mut checks = interval(Duration::from_secs(30));
+    let mut last_check = None;
     let mut delayed = false;
     loop {
-        checks.tick().await;
-        match channel_info(&config.channel).await {
+        if let Some(started) = last_check {
+            loop {
+                let check_interval = settings.borrow().channel_check_interval;
+                tokio::select! {
+                    _ = sleep_until(started + check_interval) => break,
+                    changed = settings.changed() => if changed.is_err() { return; },
+                }
+            }
+        }
+        last_check = Some(Instant::now());
+        let request_settings = *settings.borrow_and_update();
+        match channel_info(&config.channel, request_settings).await {
             Ok((channel_id, stream_id, observed)) => {
                 runtime
                     .observed
@@ -191,6 +263,7 @@ async fn run_job(config: Config, runtime: Arc<Runtime>, db: Arc<Db>) {
                     .await;
                     for index in 0..config.target {
                         let runtime = runtime.clone();
+                        let settings = settings.clone();
                         let delay = if delayed { 0 } else { config.delay };
                         let ramp = config.ramp;
                         tasks.spawn(async move {
@@ -202,7 +275,8 @@ async fn run_job(config: Config, runtime: Arc<Runtime>, db: Arc<Db>) {
                             .await;
                             let mut retry = 5u64;
                             loop {
-                                match connection(channel_id, stream_id, runtime.clone()).await {
+                                let request_settings = *settings.borrow();
+                                match connection(channel_id, stream_id, runtime.clone(), request_settings).await {
                                     Ok(_) => {}
                                     Err(e) => {
                                         *runtime.error.lock().await = Some(e.to_string());
@@ -276,6 +350,7 @@ async fn main() -> Result<()> {
     let cap: i32 = env::var("MAX_TOTAL_VIEWERS")
         .unwrap_or("600".into())
         .parse()?;
+    let (settings_tx, settings_rx) = watch::channel(WorkerSettings::load(&db).await?);
     let mut jobs: HashMap<Uuid, Job> = HashMap::new();
     let mut tick = interval(Duration::from_secs(3));
     let mut iteration = 0u64;
@@ -287,6 +362,14 @@ async fn main() -> Result<()> {
          _=terminate.recv()=>break,
          _=tick.tick()=>{
           if db.is_closed(){bail!("Database disconnected; exiting for a clean container restart.");}
+          let settings = WorkerSettings::load(&db).await?;
+          settings_tx.send_if_modified(|current| {
+              if *current == settings {
+                  return false;
+              }
+              *current = settings;
+              true
+          });
           db.execute("INSERT INTO worker_runtime(id,last_seen,version) VALUES('main',now(),'1.0.0') ON CONFLICT(id) DO UPDATE SET last_seen=now(),version=EXCLUDED.version",&[]).await?;
           db.execute("UPDATE subscriptions SET status='expired',active_viewers=0 WHERE expires_at<=now() AND status<>'expired'",&[]).await?;
           let rows=db.query("SELECT id,channel,target_viewers,start_delay_seconds,ramp_seconds FROM subscriptions WHERE desired_state='running' AND expires_at>now() ORDER BY created_at",&[]).await?;
@@ -295,7 +378,7 @@ async fn main() -> Result<()> {
           for id in remove {if let Some(job)=jobs.remove(&id){job.task.abort();let _=job.task.await;db.execute("UPDATE subscriptions SET active_viewers=0,status=CASE WHEN expires_at<=now() THEN 'expired' ELSE 'paused' END,runtime_at=now() WHERE id=$1",&[&id]).await?;event(&db,id,"info","Viewer connections stopped.").await;}}
           let mut used:i32=jobs.values().map(|j|j.config.target).sum();
           for config in configs {if jobs.contains_key(&config.id){continue;} if used+config.target>cap {db.execute("UPDATE subscriptions SET status='capacity_limit',active_viewers=0,runtime_at=now(),last_error='Worker capacity reached. Try again later.' WHERE id=$1",&[&config.id]).await?;continue;}
-           used+=config.target;let runtime=Arc::new(Runtime::new());let task=tokio::spawn(run_job(config.clone(),runtime.clone(),db.clone()));jobs.insert(config.id,Job{config,task,runtime});
+           used+=config.target;let runtime=Arc::new(Runtime::new());let task=tokio::spawn(run_job(config.clone(),runtime.clone(),db.clone(),settings_rx.clone()));jobs.insert(config.id,Job{config,task,runtime});
           }
           for (id,job) in &jobs {let count=job.runtime.count.load(Ordering::Relaxed);let observed=job.runtime.observed.load(Ordering::Relaxed);let observed=if observed<0{None}else{Some(observed)};let mut status=job.runtime.status.lock().await.clone();let error=job.runtime.error.lock().await.clone();if count==0&&error.is_some()&&status=="ramping"{status="connection_error".into();}else if count>=job.config.target {status="running".into();}let live=*job.runtime.live.lock().await;
            db.execute("UPDATE subscriptions SET active_viewers=$1,observed_viewers=$2,status=$3,last_error=$4,stream_live=$5,runtime_at=now() WHERE id=$6",&[&count,&observed,&status,&error,&live,&id]).await?;

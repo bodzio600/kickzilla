@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { FormEvent, useEffect, memo, useState } from "react";
+
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -12,62 +12,23 @@ import landingHtml from "./content/landing.html?raw";
 import landingCss from "./content/landing.css?raw";
 import { api, Plan, User } from "./api";
 import { Brand, Notice, PlanCards } from "./components";
-export function Landing({ plans, user }: { plans: Plan[]; user: User | null }) {
-  const container = useRef<HTMLDivElement>(null),
-    [portal, setPortal] = useState<Element | null>(null);
-  const navigate = useNavigate();
+// The reference animations own their DOM until a full-page link leaves the landing page.
+export const Landing = memo(function Landing() {
   useEffect(() => {
-    setPortal(container.current?.querySelector("#pricing-root") || null);
+    if (document.getElementById("landing-effects")) return;
+    const script = document.createElement("script");
+    script.id = "landing-effects";
+    script.src = "/landing.js";
+    document.body.appendChild(script);
   }, []);
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    const input = (e.target as HTMLFormElement).querySelector(
-      "input:not([type=checkbox])",
-    ) as HTMLInputElement | null;
-    navigate(
-      (user ? "/dashboard" : "/register") +
-        "?channel=" +
-        encodeURIComponent(input?.value || ""),
-    );
-  }
   return (
-    <div className="landing" onSubmit={submit}>
+    <div className="landing">
       <style>{landingCss}</style>
-      <div ref={container} dangerouslySetInnerHTML={{ __html: landingHtml }} />
-      {portal &&
-        createPortal(
-          <div className="pricing-island">
-            <div className="section-heading">
-              <span className="eyebrow">FEED YOUR MONSTER</span>
-              <h2>
-                A small start.
-                <br />
-                <em>A monster of a future.</em>
-              </h2>
-              <p>Viewer-only plans. Simple monthly pricing.</p>
-            </div>
-            <PlanCards
-              plans={plans}
-              onChoose={(id) =>
-                navigate(
-                  user
-                    ? "/dashboard/billing?plan=" + id
-                    : "/register?plan=" + id,
-                )
-              }
-            />
-            <p className="pricing-note">
-              Payments are not configured. Start with a free trial or request a
-              plan through support.
-              <br />
-              Chat bot and follow bot are currently unavailable.
-            </p>
-          </div>,
-          portal,
-        )}
+      <div dangerouslySetInnerHTML={{ __html: landingHtml }} />
     </div>
   );
-}
+});
+
 export function PublicHeader() {
   return (
     <header className="public-nav">
@@ -97,7 +58,7 @@ export function Pricing({ plans, user }: { plans: Plan[]; user: User | null }) {
           <p>
             Choose your crowd. Keep the controls.
             <br />
-            All prices in USD, per month.
+            Choose 7 or 30 days in your cart. Prices in USD.
           </p>
         </div>
         <PlanCards
@@ -109,8 +70,8 @@ export function Pricing({ plans, user }: { plans: Plan[]; user: User | null }) {
           }
         />
         <Notice>
-          Payments are not configured in this installation. No payment is taken.
-          Chat bot and follow bot are currently unavailable.
+          One-time payment through Stripe when available. Chat bot and follow
+          bot are currently unavailable.
         </Notice>
         <div className="trial-band">
           <div>
@@ -154,7 +115,7 @@ export function Auth({
       onLogin(u);
       navigate(
         search.get("plan")
-          ? "/dashboard/billing?plan=" + search.get("plan")
+          ? "/dashboard/billing?" + search.toString()
           : "/dashboard" +
               (search.get("channel")
                 ? "?channel=" + encodeURIComponent(search.get("channel")!)
@@ -341,8 +302,8 @@ export function Terms() {
         <h2>Service availability</h2>
         <p>
           This installation provides viewer connection controls. Chat bot and
-          follow bot are unavailable. Paid checkout is disabled. Plan prices are
-          catalogue prices; no payment is taken.
+          follow bot are unavailable. Plans are prepaid for 7 or 30 days with no
+          automatic renewal.
         </p>
         <h2>Trial and usage</h2>
         <p>

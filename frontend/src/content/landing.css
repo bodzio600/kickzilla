@@ -798,6 +798,9 @@ footer{padding:80px 0 40px;font-size:14px}
   .rv{opacity:1;transform:none}
 }
 
-.rv{opacity:1!important;transform:none!important}.landing .nav{position:relative}.landing .micro{flex-wrap:wrap}.landing input:disabled+label{opacity:.45;cursor:not-allowed}.landing .kk-chat-in{pointer-events:none}.landing .preview-note{color:#97a29a;text-align:center;padding:16px;font-size:13px}.landing .pulse-live{color:#97a29a}.landing .unavailable{padding:32px;border:1px solid #29332b;border-radius:22px;background:#111713}.landing .unavailable strong{color:#ffb36b}.landing .note a{color:#53fc18}.landing .stage{margin-top:50px}
-
-.landing .seg button{pointer-events:none}.landing .join-chart .ctrls{pointer-events:none}
+.landing .mods input:disabled+label,.addon:has(input:disabled){opacity:.63;cursor:not-allowed}
+.landing .hero .grab input{padding:0;background:transparent;border:none;width:100%;font:inherit;color:var(--text)}
+.landing .bar strong{color:var(--brand)}
+.landing .nav{position:sticky}
+.landing .grab input:not([type=checkbox]){background:none;border:none;padding:0;color:white;font:inherit;width:100%}
+.landing .num input[type=number]{width:96px;font:600 22px var(--mono);padding:6px 10px}
