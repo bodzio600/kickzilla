@@ -1,0 +1,28 @@
+import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { Pool } from "pg";
+import { readFileSync } from "node:fs";
+@Injectable()
+export class Database implements OnModuleInit, OnModuleDestroy {
+  readonly pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 10,
+    connectionTimeoutMillis: 5000,
+  });
+  async onModuleInit() {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      await c.query("SELECT pg_advisory_xact_lock(8320141)");
+      await c.query(readFileSync("migrations/001_initial.sql", "utf8"));
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK");
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+  async onModuleDestroy() {
+    await this.pool.end();
+  }
+}

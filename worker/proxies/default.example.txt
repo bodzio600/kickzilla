@@ -1,0 +1,5 @@
+# One proxy per line. Real proxy files are ignored by Git.
+# Supported: HTTP CONNECT, HTTPS CONNECT, SOCKS5/SOCKS5H.
+# http://user:password@proxy.example:8080
+# socks5h://user:password@proxy.example:1080
+# localhost means an explicitly direct connection.

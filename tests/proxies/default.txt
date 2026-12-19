@@ -1,0 +1,2 @@
+# Fake credentials for the isolated local mock proxy only.
+http://test-user:test-password@proxy:8888

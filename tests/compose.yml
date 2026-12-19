@@ -1,0 +1,73 @@
+name: kickzilla-test
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: kickzilla_test
+      POSTGRES_USER: kickzilla_test
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Root env required}
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U kickzilla_test -d kickzilla_test]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  backend:
+    image: kickzilla-backend:local
+    environment:
+      DATABASE_URL: postgres://kickzilla_test:${POSTGRES_PASSWORD}@db:5432/kickzilla_test
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:8100/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  mock:
+    image: node:24-alpine
+    command: [node, /tests/mock-provider.cjs]
+    volumes: ["./mock-provider.cjs:/tests/mock-provider.cjs:ro"]
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  proxy:
+    image: node:24-alpine
+    command: [node, /tests/mock-proxy.cjs]
+    volumes: ["./mock-proxy.cjs:/tests/mock-proxy.cjs:ro"]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8888/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  worker:
+    volumes: ["./proxies:/app/proxies:ro"]
+    image: kickzilla-worker:local
+    environment:
+      DATABASE_URL: postgres://kickzilla_test:${POSTGRES_PASSWORD}@db:5432/kickzilla_test
+      KICK_HTTP_BASE: http://mock:8080
+      KICK_WS_BASE: ws://mock:8080
+      MAX_TOTAL_VIEWERS: 10
+      RUST_LOG: info
+    depends_on:
+      backend: { condition: service_healthy }
+      mock: { condition: service_healthy }
+      proxy: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, /app/kickzilla-worker, --healthcheck]
+      interval: 2s
+      timeout: 2s
+      retries: 20

@@ -1,0 +1,367 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpException,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Req,
+  Res,
+  ServiceUnavailableException,
+  UseGuards,
+} from "@nestjs/common";
+import { Response } from "express";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { Database } from "./database";
+import {
+  AuthRequest,
+  SessionGuard,
+  digest,
+  hashPassword,
+  issueSession,
+  sessionToken,
+  verifyPassword,
+} from "./auth";
+import { plans, availability } from "./catalog";
+const channel = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(
+    /^[a-z0-9_][a-z0-9_-]{1,24}$/,
+    "Use a Kick channel name, without a URL.",
+  );
+const email = z
+  .email()
+  .max(254)
+  .transform((v) => v.toLowerCase());
+const password = z.string().min(12, "Use at least 12 characters.").max(128);
+function parse<T>(schema: z.ZodType<T>, data: unknown): T {
+  const r = schema.safeParse(data);
+  if (!r.success)
+    throw new BadRequestException(
+      r.error.issues[0]?.message || "Invalid request.",
+    );
+  return r.data;
+}
+@Controller("api")
+export class AppController {
+  constructor(private db: Database) {}
+  @Get("health") async health() {
+    await this.db.pool.query("SELECT 1");
+    return { status: "ok", service: "kickzilla-api" };
+  }
+  @Get("plans") catalog() {
+    return {
+      plans,
+      trial: { viewers: 20, minutes: 30 },
+      availability,
+      currency: "USD",
+    };
+  }
+  @Get("status") async status() {
+    const r = await this.db.pool.query(
+      "SELECT last_seen, last_seen>now()-interval '15 seconds' AS online,version FROM worker_runtime WHERE id='main'",
+    );
+    return {
+      api: "operational",
+      database: "operational",
+      worker: r.rows[0] || { online: false },
+      availability,
+    };
+  }
+  @Post("auth/register") async register(
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const b = parse(
+      z.object({
+        email,
+        password,
+        displayName: z.string().trim().min(2).max(40),
+      }),
+      body,
+    );
+    const id = randomUUID();
+    const hash = await hashPassword(b.password);
+    try {
+      await this.db.pool.query(
+        "INSERT INTO users(id,email,password_hash,display_name) VALUES($1,$2,$3,$4)",
+        [id, b.email, hash, b.displayName],
+      );
+    } catch (e: any) {
+      if (e.code === "23505")
+        throw new HttpException(
+          "An account with this email already exists.",
+          409,
+        );
+      throw e;
+    }
+    await issueSession(this.db, res, id);
+    return { id, email: b.email, display_name: b.displayName };
+  }
+  @Post("auth/login") @HttpCode(200) async login(
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const b = parse(
+      z.object({ email, password: z.string().min(1).max(128) }),
+      body,
+    );
+    const r = await this.db.pool.query("SELECT * FROM users WHERE email=$1", [
+      b.email,
+    ]);
+    const user = r.rows[0];
+    const valid = await verifyPassword(
+      b.password,
+      user?.password_hash ||
+        "00000000000000000000000000000000:" + "00".repeat(64),
+    );
+    if (!user || !valid)
+      throw new HttpException("Email or password is incorrect.", 401);
+    await issueSession(this.db, res, user.id);
+    return { id: user.id, email: user.email, display_name: user.display_name };
+  }
+  @Get("auth/me") @UseGuards(SessionGuard) me(@Req() req: AuthRequest) {
+    return req.user;
+  }
+  @Post("auth/logout") @HttpCode(200) async logout(
+    @Req() req: AuthRequest,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const token = sessionToken(req);
+    if (token)
+      await this.db.pool.query("DELETE FROM sessions WHERE token_hash=$1", [
+        digest(token),
+      ]);
+    res.clearCookie("kz_session", { path: "/" });
+    return { ok: true };
+  }
+  @Patch("account") @UseGuards(SessionGuard) async account(
+    @Req() req: AuthRequest,
+    @Body() body: unknown,
+  ) {
+    const b = parse(
+      z.object({ displayName: z.string().trim().min(2).max(40) }),
+      body,
+    );
+    await this.db.pool.query("UPDATE users SET display_name=$1 WHERE id=$2", [
+      b.displayName,
+      req.user.id,
+    ]);
+    return { ...req.user, display_name: b.displayName };
+  }
+  @Post("account/password") @UseGuards(SessionGuard) async changePassword(
+    @Req() req: AuthRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const b = parse(
+      z.object({
+        currentPassword: z.string().min(1).max(128),
+        newPassword: password,
+      }),
+      body,
+    );
+    const r = await this.db.pool.query(
+      "SELECT password_hash FROM users WHERE id=$1",
+      [req.user.id],
+    );
+    if (!(await verifyPassword(b.currentPassword, r.rows[0].password_hash)))
+      throw new BadRequestException("Current password is incorrect.");
+    const c = await this.db.pool.connect();
+    try {
+      await c.query("BEGIN");
+      await c.query("UPDATE users SET password_hash=$1 WHERE id=$2", [
+        await hashPassword(b.newPassword),
+        req.user.id,
+      ]);
+      await c.query("DELETE FROM sessions WHERE user_id=$1", [req.user.id]);
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK");
+      throw e;
+    } finally {
+      c.release();
+    }
+    await issueSession(this.db, res, req.user.id);
+    return { ok: true };
+  }
+  @Get("dashboard") @UseGuards(SessionGuard) async dashboard(
+    @Req() req: AuthRequest,
+  ) {
+    const [subs, user, worker, events] = await Promise.all([
+      this.db.pool.query(
+        "SELECT *, CASE WHEN runtime_at>now()-interval '15 seconds' THEN active_viewers ELSE 0 END AS active_viewers, CASE WHEN expires_at<=now() THEN 'expired' WHEN desired_state='paused' THEN 'paused' WHEN runtime_at IS NULL OR runtime_at<now()-interval '15 seconds' THEN 'worker_offline' ELSE status END AS status FROM subscriptions WHERE user_id=$1 ORDER BY created_at DESC",
+        [req.user.id],
+      ),
+      this.db.pool.query(
+        "SELECT trial_used,created_at FROM users WHERE id=$1",
+        [req.user.id],
+      ),
+      this.db.pool.query(
+        "SELECT last_seen,last_seen>now()-interval '15 seconds' AS online FROM worker_runtime WHERE id='main'",
+      ),
+      this.db.pool.query(
+        "SELECT e.*,s.channel FROM events e JOIN subscriptions s ON s.id=e.subscription_id WHERE s.user_id=$1 ORDER BY e.id DESC LIMIT 50",
+        [req.user.id],
+      ),
+    ]);
+    return {
+      user: { ...req.user, ...user.rows[0] },
+      subscriptions: subs.rows,
+      worker: worker.rows[0] || { online: false },
+      events: events.rows,
+      availability,
+    };
+  }
+  @Post("subscriptions/trial") @UseGuards(SessionGuard) async trial(
+    @Req() req: AuthRequest,
+    @Body() body: unknown,
+  ) {
+    const b = parse(z.object({ channel }), body);
+    const c = await this.db.pool.connect();
+    try {
+      await c.query("BEGIN");
+      const u = await c.query(
+        "SELECT trial_used FROM users WHERE id=$1 FOR UPDATE",
+        [req.user.id],
+      );
+      if (u.rows[0].trial_used)
+        throw new BadRequestException(
+          "Your free trial has already been claimed.",
+        );
+      await c.query("UPDATE users SET trial_used=true WHERE id=$1", [
+        req.user.id,
+      ]);
+      const id = randomUUID();
+      const r = await c.query(
+        "INSERT INTO subscriptions(id,user_id,plan_id,channel,viewer_limit,target_viewers,expires_at) VALUES($1,$2,'trial',$3,20,20,now()+interval '30 minutes') RETURNING *",
+        [id, req.user.id, b.channel],
+      );
+      await c.query(
+        "INSERT INTO events(subscription_id,message) VALUES($1,'Free viewer trial activated. Press Start to connect.')",
+        [id],
+      );
+      await c.query("COMMIT");
+      return r.rows[0];
+    } catch (e) {
+      await c.query("ROLLBACK");
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+  @Patch("subscriptions/:id") @UseGuards(SessionGuard) async update(
+    @Req() req: AuthRequest,
+    @Param("id") rawId: string,
+    @Body() body: unknown,
+  ) {
+    const id = parse(z.uuid(), rawId);
+    const b = parse(
+      z.object({
+        channel: channel.optional(),
+        targetViewers: z.number().int().min(1).max(600).optional(),
+        desiredState: z.enum(["running", "paused"]).optional(),
+        startDelaySeconds: z.number().int().min(0).max(360).optional(),
+        rampSeconds: z.number().int().min(0).max(1800).optional(),
+      }),
+      body,
+    );
+    const c = await this.db.pool.connect();
+    try {
+      await c.query("BEGIN");
+      const r = await c.query(
+        "SELECT * FROM subscriptions WHERE id=$1 AND user_id=$2 FOR UPDATE",
+        [id, req.user.id],
+      );
+      const s = r.rows[0];
+      if (!s) throw new NotFoundException("Subscription not found.");
+      if (new Date(s.expires_at) < new Date())
+        throw new BadRequestException("This subscription has expired.");
+      if (b.targetViewers && b.targetViewers > s.viewer_limit)
+        throw new BadRequestException(
+          `Your plan supports up to ${s.viewer_limit} viewers.`,
+        );
+      const next = await c.query(
+        "UPDATE subscriptions SET channel=$1,target_viewers=$2,desired_state=$3,start_delay_seconds=$4,ramp_seconds=$5,updated_at=now() WHERE id=$6 RETURNING *",
+        [
+          b.channel ?? s.channel,
+          b.targetViewers ?? s.target_viewers,
+          b.desiredState ?? s.desired_state,
+          b.startDelaySeconds ?? s.start_delay_seconds,
+          b.rampSeconds ?? s.ramp_seconds,
+          id,
+        ],
+      );
+      await c.query(
+        "INSERT INTO events(subscription_id,message) VALUES($1,$2)",
+        [
+          id,
+          b.desiredState
+            ? `Viewer engine ${b.desiredState === "running" ? "start" : "pause"} requested.`
+            : "Viewer configuration updated.",
+        ],
+      );
+      await c.query("COMMIT");
+      return next.rows[0];
+    } catch (e) {
+      await c.query("ROLLBACK");
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+  @Get("subscriptions/:id/samples") @UseGuards(SessionGuard) async samples(
+    @Req() req: AuthRequest,
+    @Param("id") rawId: string,
+  ) {
+    const id = parse(z.uuid(), rawId);
+    const r = await this.db.pool.query(
+      "SELECT v.active_viewers,v.observed_viewers,v.created_at FROM viewer_samples v JOIN subscriptions s ON s.id=v.subscription_id WHERE s.id=$1 AND s.user_id=$2 AND v.created_at>now()-interval '24 hours' ORDER BY v.created_at DESC LIMIT 240",
+      [id, req.user.id],
+    );
+    return r.rows.reverse();
+  }
+  @Post("billing/checkout") @UseGuards(SessionGuard) checkout(
+    @Body() body: unknown,
+  ) {
+    parse(z.object({ planId: z.enum(["egg", "mega", "atomic"]) }), body);
+    throw new ServiceUnavailableException(
+      "Payments are not configured. No payment has been taken. Contact support to request a plan.",
+    );
+  }
+  @Get("tickets") @UseGuards(SessionGuard) async tickets(
+    @Req() req: AuthRequest,
+  ) {
+    return (
+      await this.db.pool.query(
+        "SELECT * FROM tickets WHERE user_id=$1 ORDER BY created_at DESC",
+        [req.user.id],
+      )
+    ).rows;
+  }
+  @Post("tickets") @UseGuards(SessionGuard) async ticket(
+    @Req() req: AuthRequest,
+    @Body() body: unknown,
+  ) {
+    const b = parse(
+      z.object({
+        subject: z.string().trim().min(3).max(120),
+        message: z.string().trim().min(10).max(4000),
+      }),
+      body,
+    );
+    return (
+      await this.db.pool.query(
+        "INSERT INTO tickets(id,user_id,subject,message) VALUES($1,$2,$3,$4) RETURNING *",
+        [randomUUID(), req.user.id, b.subject, b.message],
+      )
+    ).rows[0];
+  }
+}

@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+target/
+*.log
+artifacts/
+backup/
+.run.lock
+worker/proxies/default.txt
+worker/proxies/tokens.txt
+__pycache__/
+*.pyc

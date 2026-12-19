@@ -1,0 +1,2 @@
+# Optional token + WebSocket proxy list. Falls back to default.txt when empty.
+# The token request and its WebSocket always use the same selected proxy.
