@@ -33,6 +33,7 @@ const fs = require("node:fs");
     await page.getByRole("button", { name: "Create account" }).click();
     await page.waitForURL("**/dashboard");
     await page.getByRole("heading", { name: /Welcome back/ }).waitFor();
+    await page.getByRole("link",{name:"Set up channel"}).click();
     await page.getByLabel("Kick channel name").fill("test_channel");
     await page.getByRole("button", { name: "Activate free trial" }).click();
     await page.getByRole("button", { name: "Start engine" }).waitFor();

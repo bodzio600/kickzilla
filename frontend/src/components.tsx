@@ -1,5 +1,5 @@
 import { ChannelPreview } from "./ChannelPreview";
-import { FormEvent, useId, useState } from "react";
+import { FormEvent, useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowUpRight,
@@ -259,6 +259,20 @@ export function ViewerChart({ samples }: { samples: Sample[] }) {
     setCursor(times.reduce((best,v,i)=>Math.abs(v-t)<Math.abs(times[best]-t)?i:best,0));
   }
 }
+type Settings = Pick<Subscription,"channel"|"target_viewers"|"start_delay_seconds"|"ramp_seconds">;
+type Snapshot = Settings & {id:string; replaced_at:string};
+
+function duration(n:number) {
+  if (!n) return "Off";
+  if (n===3600) return "1 hour";
+  return [Math.floor(n/60) ? Math.floor(n/60)+" min" : "", n%60 ? n%60+" sec" : ""].filter(Boolean).join(" ");
+}
+
+function options(values:number[], current:number) {
+  return [...new Set([...values,current])].sort((a,b)=>a-b).map(n=>
+    <option key={n} value={n}>{duration(n)}</option>);
+}
+
 export function ViewerControls({
   sub,
   refresh,
@@ -274,8 +288,29 @@ export function ViewerControls({
     [error, setError] = useState(""),
     [saved, setSaved] = useState(false);
   const expired = new Date(sub.expires_at) < new Date();
+  const [versions,setVersions] = useState<Snapshot[]>([]);
+  const [historyError,setHistoryError] = useState(false);
+  const dirty = channel.trim().toLowerCase() !== sub.channel || target !== sub.target_viewers ||
+    delay !== sub.start_delay_seconds || ramp !== sub.ramp_seconds;
+  useEffect(()=>{
+    let active=true;
+    api<Snapshot[]>("/subscriptions/"+sub.id+"/history")
+      .then(rows=>{if(active){setVersions(rows);setHistoryError(false)}})
+      .catch(()=>{if(active)setHistoryError(true)});
+    return ()=>{active=false};
+  },[sub.id,sub.channel,sub.target_viewers,sub.start_delay_seconds,sub.ramp_seconds]);
+  function apply(settings:Settings) {
+    setChannel(settings.channel);
+    setDelay(settings.start_delay_seconds);
+    setTarget(settings.target_viewers);
+    setRamp(settings.ramp_seconds);
+    setSaved(false);
+    setError("");
+  }
   async function save(e: FormEvent) {
+
     e.preventDefault();
+    if (!dirty || busy || expired) return;
     setBusy(true);
     setError("");
     setSaved(false);
@@ -332,7 +367,12 @@ export function ViewerControls({
             />
           </div>
         </label>
-        {channel.trim().toLowerCase() !== sub.channel && <ChannelPreview channel={channel} />}
+        {versions.some(v=>v.channel!==sub.channel) && <div className="recents">Recent
+          {[...new Set(versions.map(v=>v.channel))].filter(name=>name!==sub.channel).slice(0,3).map(name=>
+            <button type="button" disabled={expired||busy} key={name}
+              onClick={()=>{setChannel(name);setSaved(false)}}>{name}</button>)}
+        </div>}
+        {channel.trim().toLowerCase() !== sub.channel && <ChannelPreview channel={channel} lookup/>}
         <div className="range-label">
           <label htmlFor="target">Target connections</label>
           <strong>
@@ -363,11 +403,7 @@ export function ViewerControls({
               }}
               disabled={expired}
             >
-              {[0, 30, 60, 120, 180, 360].map((n) => (
-                <option key={n} value={n}>
-                  {n === 0 ? "No delay" : n + " seconds"}
-                </option>
-              ))}
+              {options(Array.from({length:11},(_,i)=>i*30),delay)}
             </select>
           </label>
           <label>
@@ -380,38 +416,30 @@ export function ViewerControls({
               }}
               disabled={expired}
             >
-              {[0, 15, 30, 60, 120, 300, 600, 1200, 1800].map((n) => (
-                <option key={n} value={n}>
-                  {n === 0
-                    ? "Immediate"
-                    : n < 60
-                      ? n + " seconds"
-                      : n === 60
-                        ? "1 minute"
-                        : n / 60 + " minutes"}
-                </option>
-              ))}
+              {options([0,15,30,60,120,180,300,600,900,1200,1500,1800,2100,2400,2700,3000,3300,3600],ramp)}
             </select>
           </label>
         </div>
         {error && <Notice error>{error}</Notice>}
-        {saved && (
+        {saved && !dirty && (
           <Notice>
             Settings saved. The worker applies changes within a few seconds.
           </Notice>
         )}
         <div className="control-actions">
-          <button className="button primary" disabled={busy || expired}>
-            Save settings
-          </button>
+          {dirty && <>
+            <button className="button primary" disabled={busy || expired}>Save settings</button>
+            <button type="button" className="button secondary" disabled={busy} onClick={()=>apply(sub)}>Discard</button>
+          </>}
           <button
             type="button"
             className={
               "button " +
               (sub.desired_state === "running" ? "secondary" : "primary")
             }
+            style={{gridColumn:"1/-1"}}
             onClick={toggle}
-            disabled={busy || expired}
+            disabled={busy || expired || (dirty && sub.desired_state!=="running")}
           >
             {busy
               ? "Updating…"
@@ -422,6 +450,18 @@ export function ViewerControls({
           </button>
         </div>
       </form>
+      <details className="versions">
+        <summary>Settings history · {versions.length}</summary>
+        {historyError ? <p>History unavailable.</p> : !versions.length && <p>Previous settings appear here after you save a change.</p>}
+        {versions.map(v=><div key={v.id}>
+          <div><b>{v.channel}</b> · {v.target_viewers} target
+            <small>Delay {duration(v.start_delay_seconds)} · Ramp {duration(v.ramp_seconds)}</small>
+            <small>Replaced {new Date(v.replaced_at).toLocaleString()}</small>
+          </div>
+          <button type="button" className="button secondary" disabled={expired||busy||v.target_viewers>sub.viewer_limit}
+            onClick={()=>apply(v)}>Restore</button>
+        </div>)}
+      </details>
       {sub.last_error && <Notice error>{sub.last_error}</Notice>}
     </div>
   );

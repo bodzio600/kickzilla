@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { api } from "./api";
 
-type Profile = {
+export type Profile = {
   slug:string; name:string; avatar:string; bio:string; followers:number|null;
   verified:boolean; banned:boolean; updated:number; stale?:boolean;
   features:string[]; recent:string[]; chat:string[];
@@ -33,6 +33,12 @@ function Preview({slug,featured,lookup}:{slug:string;featured:boolean;lookup:boo
     }, 61000) : undefined;
     return () => {active = false; clearTimeout(timer); clearInterval(interval);};
   },[slug,open,featured]);
+  return <ChannelCard slug={slug} data={data} error={error} featured={featured} open={open} setOpen={setOpen}/>;
+}
+
+export function ChannelCard({slug,data,error,featured=true,open,setOpen}:{
+  slug:string;data?:Profile;error:string;featured?:boolean;open?:boolean;setOpen?:(v:boolean)=>void
+}) {
   if (!data) return <section className="kick-preview" role="status"><strong>kick.com/{slug}</strong> · {error || "Checking Kick…"}</section>;
   const live = data.stream;
   if (featured) return <section className="panel kick-profile" aria-label="Kick channel">
@@ -67,7 +73,7 @@ function Preview({slug,featured,lookup}:{slug:string;featured:boolean;lookup:boo
     </a>
     {data.followers !== null && <div>{data.followers.toLocaleString()} followers</div>}
     {data.banned && <strong>Channel banned</strong>}
-    <details open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
+    <details open={open} onToggle={e=>setOpen?.(e.currentTarget.open)}>
       <summary>Stream & channel details</summary>
       <small>{error || (data.stale ? "Cached · Kick unavailable" : "Last checked")} · {new Date(data.updated).toLocaleString()}</small>
       <div><b>{live ? "Live" : "Offline"}</b>{live?.viewers != null && " · "+live.viewers.toLocaleString()+" watching"}</div>

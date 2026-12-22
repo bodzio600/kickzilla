@@ -62,6 +62,7 @@ async function sub() {
     await request("/subscriptions/" + id, "PATCH", {
       targetViewers: 2,
       rampSeconds: 0,
+      startDelaySeconds: 0,
       desiredState: "running",
     });
     await waitFor(

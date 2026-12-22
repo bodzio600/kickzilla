@@ -111,10 +111,13 @@ export class AppController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const b = parse(
-      z.object({ email, password: z.string().min(1).max(128) }),
+      z.object({
+        email: z.union([email, z.string().trim().toLowerCase().regex(/^[a-z0-9_][a-z0-9_-]{1,39}$/)]),
+        password: z.string().min(1).max(128),
+      }),
       body,
     );
-    const r = await this.db.pool.query("SELECT * FROM users WHERE email=$1", [
+    const r = await this.db.pool.query("SELECT * FROM users WHERE email=$1 OR login_alias=$1", [
       b.email,
     ]);
     const user = r.rows[0];
@@ -267,6 +270,16 @@ export class AppController {
       c.release();
     }
   }
+  @Get("subscriptions/:id/history") @UseGuards(SessionGuard)
+  async history(@Req() req: AuthRequest, @Param("id") rawId: string) {
+    const result = await this.db.pool.query(
+      `SELECT h.* FROM viewer_settings_history h
+       JOIN subscriptions s ON s.id=h.subscription_id
+       WHERE s.id=$1 AND s.user_id=$2 ORDER BY h.id DESC LIMIT 20`,
+      [parse(z.uuid(), rawId), req.user.id],
+    );
+    return result.rows;
+  }
   @Patch("subscriptions/:id") @UseGuards(SessionGuard) async update(
     @Req() req: AuthRequest,
     @Param("id") rawId: string,
@@ -278,8 +291,8 @@ export class AppController {
         channel: channel.optional(),
         targetViewers: z.number().int().min(1).max(600).optional(),
         desiredState: z.enum(["running", "paused"]).optional(),
-        startDelaySeconds: z.number().int().min(0).max(360).optional(),
-        rampSeconds: z.number().int().min(0).max(1800).optional(),
+        startDelaySeconds: z.number().int().min(0).max(300).optional(),
+        rampSeconds: z.number().int().min(0).max(3600).optional(),
       }),
       body,
     );
@@ -298,8 +311,29 @@ export class AppController {
         throw new BadRequestException(
           `Your plan supports up to ${s.viewer_limit} viewers.`,
         );
+      const changed = (b.channel ?? s.channel) !== s.channel ||
+        (b.targetViewers ?? s.target_viewers) !== s.target_viewers ||
+        (b.startDelaySeconds ?? s.start_delay_seconds) !== s.start_delay_seconds ||
+        (b.rampSeconds ?? s.ramp_seconds) !== s.ramp_seconds;
+      if (changed) {
+        await c.query(
+          `INSERT INTO viewer_settings_history
+           (subscription_id,channel,target_viewers,start_delay_seconds,ramp_seconds)
+           VALUES ($1,$2,$3,$4,$5)`,
+          [id,s.channel,s.target_viewers,s.start_delay_seconds,s.ramp_seconds],
+        );
+        await c.query(
+          `DELETE FROM viewer_settings_history WHERE subscription_id=$1 AND id IN
+           (SELECT id FROM viewer_settings_history WHERE subscription_id=$1 ORDER BY id DESC OFFSET 20)`,
+          [id],
+        );
+      }
       const next = await c.query(
-        "UPDATE subscriptions SET channel=$1,target_viewers=$2,desired_state=$3,start_delay_seconds=$4,ramp_seconds=$5,updated_at=now() WHERE id=$6 RETURNING *",
+        `UPDATE subscriptions SET channel=$1,target_viewers=$2,desired_state=$3,
+         start_delay_seconds=$4,ramp_seconds=$5,updated_at=now(),
+         session_started_at=CASE WHEN $3='paused' THEN NULL
+           WHEN desired_state='paused' OR channel<>$1 THEN now()
+           ELSE session_started_at END WHERE id=$6 RETURNING *`,
         [
           b.channel ?? s.channel,
           b.targetViewers ?? s.target_viewers,

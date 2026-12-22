@@ -1,10 +1,12 @@
-import { ChannelPreview } from "./ChannelPreview";
+import { Monitor, StreamNotice, useChannelWatch } from "./ChannelWatch";
+import { ChannelPreview, ChannelCard } from "./ChannelPreview";
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { Link, NavLink, useLocation, useSearchParams } from "react-router-dom";
+import { Link, Navigate, NavLink, useLocation, useSearchParams } from "react-router-dom";
 import {
   Activity,
-  ArrowDownToLine,
+
   ArrowRight,
+  ArrowDownToLine,
   ArrowUpRight,
   CircleHelp,
   CreditCard,
@@ -68,7 +70,7 @@ export function Dashboard({
       setData(d);
       setError("");
       const current = d.subscriptions[0];
-      if (current) {
+      if (current && tab==="overview") {
         const samples = await api<Sample[]>(`/subscriptions/${current.id}/samples`);
         setHistory({ id: current.id, samples });
       } else {
@@ -77,7 +79,7 @@ export function Dashboard({
     } catch (e) {
       setError((e as Error).message);
     }
-  }, []);
+  }, [tab]);
   useEffect(() => {
     // Live dashboard: re-fetch every 2s, but chain the next tick after the
     // previous refresh settles so a slow request never piles up overlapping
@@ -106,6 +108,8 @@ export function Dashboard({
     }
   }
   const sub = data?.subscriptions[0];
+  const watch = useChannelWatch(sub);
+  if (tab==="overview" && location.hash==="#viewer-controls") return <Navigate to="/dashboard/viewers" replace/>;
   const samples = history && history.id === sub?.id ? history.samples : [];
   const plan =
     sub?.plan_id === "trial"
@@ -233,6 +237,7 @@ export function Dashboard({
           </div>
         </header>
         <main className="dashboard-main">
+          <StreamNotice watch={watch}/>
           {error && <Notice error>{error}</Notice>}
           {!data ? (
             <div className="loading">Waking the control room…</div>
@@ -245,15 +250,13 @@ export function Dashboard({
                       <h1>Welcome back, <em>{data.user.display_name.split(" ")[0]}.</em></h1>
 
                     </div>
-                    {sub && (
-                      <a href="#viewer-controls" className="button primary">
-                        Viewer settings <ArrowDownToLine size={16} aria-hidden="true" />
-                      </a>
-                    )}
+                    <Link to={"/dashboard/viewers"+location.search} className="button primary">
+                      Viewer engine <ArrowRight size={16}/>
+                    </Link>
                   </div>
                   {sub ? (
                     <>
-                  <ChannelPreview channel={sub.channel} featured />
+                  <ChannelCard slug={sub.channel} data={watch.profile} error={watch.error} />
                   <div className="stats-grid">
                     <Metric
                       label="Connected sessions"
@@ -283,33 +286,34 @@ export function Dashboard({
                       foot={`Expires ${new Date(sub.expires_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`}
                     />
                   </div>
-                    <div className="dashboard-grid overview-grid">
-                      <ViewerChart samples={samples} />
-                      <ViewerControls key={sub.id} sub={sub} refresh={refresh} />
-                    </div>
+                    <div className="overview-history"><ViewerChart samples={samples} /></div>
                     </>
                   ) : (
-                    <TrialForm
-                      used={Boolean(data.user.trial_used)}
-                      refresh={refresh}
-                    />
+                    <section className="panel setup-intro">
+                      <img src="/assets/emotes/hype.png" width="72" alt=""/>
+                      <h2>{data.user.trial_used ? "Choose your next plan" : "Connect your first Kick channel"}</h2>
+                      <p>Channel statistics and session activity will appear here.</p>
+                      <Link className="button secondary" to={data.user.trial_used?"/dashboard/billing":"/dashboard/viewers"+location.search}>
+                        {data.user.trial_used?"Explore plans":"Set up channel"} <ArrowRight size={16}/>
+                      </Link>
+                    </section>
                   )}
                   <ActivityList events={data.events.slice(0, 5)} compact />
                 </>
               )}
               {tab === "viewers" && (
                 <>
-                  <div className="page-heading"><h1>Viewer engine</h1></div>
+                  <div className="page-heading"><h1>Viewer engine</h1><Link to="/dashboard" className="button secondary">Overview</Link></div>
                   {sub ? (
                     <>
-                      <ChannelPreview channel={sub.channel} featured />
-                      <div className="dashboard-grid">
+                      <ChannelCard slug={sub.channel} data={watch.profile} error={watch.error} />
+                      <div className="dashboard-grid engine-layout">
                         <ViewerControls
                           key={sub.id}
                           sub={sub}
                           refresh={refresh}
                         />
-                        <ViewerChart samples={samples} />
+                        <Monitor key={sub.channel} sub={sub} watch={watch} online={data.worker.online}/>
                       </div>
                     </>
                   ) : (

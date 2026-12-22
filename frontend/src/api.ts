@@ -22,6 +22,8 @@ export type Subscription = {
   viewer_limit: number;
   target_viewers: number;
   desired_state: string;
+  session_started_at: string | null;
+  runtime_at: string | null;
   status: string;
   active_viewers: number;
   observed_viewers: number | null;

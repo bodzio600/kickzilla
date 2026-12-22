@@ -181,12 +181,13 @@ export function Auth({
               </label>
             )}
             <label>
-              Email address
+              {register ? "Email address" : "Email or username"}
               <input
                 name="email"
-                type="email"
+                type={register ? "email" : "text"}
                 placeholder="you@example.com"
-                autoComplete="email"
+                autoComplete={register ? "email" : "username"}
+                autoCapitalize="none"
                 required
                 maxLength={254}
               />
