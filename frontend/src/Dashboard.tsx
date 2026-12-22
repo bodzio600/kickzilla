@@ -272,13 +272,9 @@ export function Dashboard({
                       label="Engine status"
                       value={statusLabelShort(sub.status)}
                       icon={<Activity size={18} />}
-                      foot={
-                        sub.stream_live === true
-                          ? "Stream is live"
-                          : sub.stream_live === false
-                            ? "Stream is offline"
-                            : "Stream status unknown"
-                      }
+                      foot={sub.desired_state === "paused" || sub.status === "paused"
+                        ? "Paused in settings"
+                        : data.worker.online ? "Worker online" : "Worker offline"}
                     />
                     <Metric
                       label="Your plan"
@@ -288,12 +284,7 @@ export function Dashboard({
                     />
                   </div>
                     <div className="dashboard-grid overview-grid">
-                      <div className="panel">
-                        <div className="panel-title">
-                          <h2>Viewer activity</h2>
-                        </div>
-                        <ViewerChart samples={samples} />
-                      </div>
+                      <ViewerChart samples={samples} />
                       <ViewerControls key={sub.id} sub={sub} refresh={refresh} />
                     </div>
                     </>
@@ -318,12 +309,7 @@ export function Dashboard({
                           sub={sub}
                           refresh={refresh}
                         />
-                        <div className="panel">
-                          <div className="panel-title">
-                            <h2>Viewer activity</h2>
-                          </div>
-                          <ViewerChart samples={samples} />
-                        </div>
+                        <ViewerChart samples={samples} />
                       </div>
                     </>
                   ) : (

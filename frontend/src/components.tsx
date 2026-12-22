@@ -180,81 +180,84 @@ function chartPath(values: (number | null)[], times: number[], max: number) {
   return path;
 }
 
-function ViewerSeries({
-  label,
-  tone,
-  values,
-  times,
-}: {
-  label: string;
-  tone: "observed" | "sessions";
-  values: (number | null)[];
-  times: number[];
-}) {
-  const titleId = useId();
-  const readings = values.filter((value): value is number => value != null);
-  const peak = Math.max(0, ...readings);
-  const unit = 10 ** Math.floor(Math.log10(Math.max(peak, 1)));
-  const max = ([1, 2, 5, 10].find((step) => step * unit >= peak) ?? 10) * unit;
-  const avg = Math.round(readings.reduce((sum, value) => sum + value, 0) / readings.length);
-  return (
-    <figure className={`chart-series ${tone}`} aria-labelledby={titleId}>
-      <figcaption className="chart-series-heading">
-        <h3 id={titleId}><i aria-hidden="true" />{label}</h3>
-        {readings.length > 0 && (
-          <span>Peak <b>{peak.toLocaleString()}</b> <span aria-hidden="true">·</span> Avg <b>{avg.toLocaleString()}</b></span>
-        )}
-      </figcaption>
-      {readings.length > 0 ? (
-        <div className="chart-plot">
-          <div className="chart-axis" aria-hidden="true"><span>{max.toLocaleString()}</span><span>0</span></div>
-          <svg
-            viewBox="0 0 1000 100"
-            preserveAspectRatio="none"
-            role="img"
-            aria-label={`${label} over time, scale from zero to ${max.toLocaleString()}`}
-          >
-            <path
-              d={chartPath(values, times, max)}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          </svg>
-        </div>
-      ) : (
-        <p className="chart-no-readings">No readings in this period</p>
-      )}
-    </figure>
-  );
-}
+const series = [
+  { key: "active_viewers", name: "Connected sessions", color: "#78fa44" },
+  { key: "observed_viewers", name: "Kick viewers", color: "#79baff" },
+] as const;
 
 export function ViewerChart({ samples }: { samples: Sample[] }) {
-  if (samples.length === 0) {
-    return <p className="chart-no-readings">No history yet</p>;
-  }
-  const times = samples.map((sample) => Date.parse(sample.created_at));
-  const first = new Date(times[0]);
-  const last = new Date(times[times.length - 1]);
-  const acrossDays = first.toDateString() !== last.toDateString();
-  const format = new Intl.DateTimeFormat(undefined, {
-    ...(acrossDays ? { month: "short", day: "numeric" } : {}),
-    hour: "2-digit",
-    minute: "2-digit",
+  const id = useId();
+  const [minutes, setMinutes] = useState(0);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const end = Date.parse(samples.at(-1)?.created_at || "");
+  const rows = minutes ? samples.filter(s => Date.parse(s.created_at) >= end - minutes * 60000) : samples;
+  const times = rows.map(s => Date.parse(s.created_at));
+  const span = end - times[0];
+  const format = (t: number) => new Date(t).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", hour12:false});
+  const lines = series.map(line => {
+    const values = rows.map(s => s[line.key]);
+    const valid = values.filter((v): v is number => v !== null);
+    return {...line, values, peak:valid.length ? Math.max(...valid) : null,
+      avg: valid.length ? Math.round(valid.reduce((a,b)=>a+b,0)/valid.length) : null};
   });
-  return (
-    <div className="chart">
-      <ViewerSeries label="Connected sessions" tone="sessions" times={times} values={samples.map((sample) => sample.active_viewers)} />
-      <ViewerSeries label="Kick viewers" tone="observed" times={times} values={samples.map((sample) => sample.observed_viewers)} />
-      <div className="chart-times" aria-label="Sample times">
-        <time dateTime={first.toISOString()}>{format.format(first)}</time>
-        {times.length > 1 && <time dateTime={last.toISOString()}>{format.format(last)}</time>}
+  const peak = Math.max(1,...lines.map(l=>l.peak ?? 0));
+  const unit = 10 ** Math.floor(Math.log10(peak));
+  const max = 4 * Math.ceil(Math.ceil(peak * 5 / unit) * unit / 20);
+  const index = cursor === null ? -1 : Math.min(cursor,times.length-1);
+  const x = span ? 100*(times[index]-times[0])/span : 50;
+  return <section className="panel timeline">
+    <header>
+      <h2>Viewer activity</h2>
+      <div role="group" aria-label="Period ending at last sample">
+        {[15,60,0].map(m=><button key={m} aria-pressed={minutes===m}
+          onClick={()=>{setMinutes(m);setCursor(null)}}>{m===15?"15m":m?"1h":"All"}</button>)}
       </div>
-    </div>
-  );
+    </header>
+    {!rows.length ? <p className="chart-no-readings">Activity will appear after the first reading.</p> : <>
+      <div className="series-key">{lines.map(l=><div key={l.key}>
+        <strong><i style={{background:l.color}}/>{l.name}</strong>
+        {l.peak === null ? "No readings" : <span>Peak <b>{l.peak}</b> · Avg <b>{l.avg}</b></span>}
+      </div>)}</div>
+      <div className="trace" role="slider" aria-label="Inspect viewer readings"
+        aria-valuemin={0} aria-valuemax={rows.length-1} aria-valuenow={index<0?rows.length-1:index}
+        aria-valuetext={format(times.at(index)!)+" "+lines.map(l=>l.name+" "+(l.values.at(index)??"unavailable")).join(", ")}
+        tabIndex={0} onBlur={()=>setCursor(null)} onPointerLeave={e=>{if(e.pointerType==="mouse") setCursor(null)}}
+        onKeyDown={e=>{
+          if(e.key==="Escape") setCursor(null);
+          if(e.key==="ArrowLeft" || e.key==="ArrowRight"){
+            e.preventDefault();
+            setCursor(Math.max(0, Math.min(rows.length-1,(index<0?rows.length-1:index)+(e.key==="ArrowLeft"?-1:1))));
+          }
+        }}
+        onPointerMove={inspect} onPointerDown={inspect}>
+        {[0,1,2,3,4].map(n=><div key={n} className="guide" style={{top:n*25+"%"}}><span>{max*(4-n)/4}</span></div>)}
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+          {lines.map(({values,color,key})=>{
+            const d=chartPath(values,times,max);
+            return <g key={key}>
+              <linearGradient id={id+key} x2="0" y2="1">
+                <stop stopColor={color} stopOpacity=".25"/><stop offset="1" stopColor={color} stopOpacity=".01"/>
+              </linearGradient>
+              <path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/>
+              <path d={d.split("M ").filter(Boolean).map(part=>"M "+part+"V 100 H "+part.split(" ")[0]+" Z").join(" ")} fill={`url(#${id+key})`}/>
+            </g>
+          })}
+        </svg>
+        {index>=0 && <div className="hair" style={{left:x+"%"}}>
+          <div className="readout" style={x>50?{right:5}:{left:5}}>
+            {new Date(times[index]).toLocaleTimeString()}
+            {lines.map(l=><div key={l.key} style={{color:l.color}}>{l.key==="active_viewers"?"Sessions":"Kick"} · {l.values[index]??"—"}</div>)}
+          </div>
+        </div>}
+      </div>
+      <div className="ticks">{(span>=240000?[0,.25,.5,.75,1]:span>=60000?[0,1]:[0]).map(f=><span key={f}>{format(times[0]+span*f)}</span>)}</div>
+    </>}
+  </section>;
+  function inspect(e: React.PointerEvent<HTMLDivElement>) {
+    const rect=e.currentTarget.getBoundingClientRect();
+    const t=times[0]+span*(e.clientX-rect.left)/rect.width;
+    setCursor(times.reduce((best,v,i)=>Math.abs(v-t)<Math.abs(times[best]-t)?i:best,0));
+  }
 }
 export function ViewerControls({
   sub,
@@ -308,13 +311,7 @@ export function ViewerControls({
   return (
     <div className="panel control-panel" id="viewer-controls">
       <div className="panel-heading">
-        <div className="icon-box" aria-hidden="true">
-          <Eye size={18} />
-        </div>
-        <div>
-          <h2>Viewer settings</h2>
-          <p>{sub.active_viewers.toLocaleString()} connected · {sub.target_viewers.toLocaleString()} target</p>
-        </div>
+        <h2>Viewer settings</h2>
         <StatusBadge status={sub.status} />
       </div>
       <form onSubmit={save} className="form-stack">
@@ -355,10 +352,6 @@ export function ViewerControls({
           }}
           disabled={expired}
         />
-        <div className="range-ends">
-          <span>1 connection</span>
-          <span>{sub.viewer_limit} max</span>
-        </div>
         <div className="form-columns">
           <label>
             Start delay
@@ -408,7 +401,7 @@ export function ViewerControls({
           </Notice>
         )}
         <div className="control-actions">
-          <button className="button secondary" disabled={busy || expired}>
+          <button className="button primary" disabled={busy || expired}>
             Save settings
           </button>
           <button
@@ -425,19 +418,11 @@ export function ViewerControls({
               : sub.desired_state === "running"
                 ? "Pause engine"
                 : "Start engine"}
-            <span>{sub.desired_state === "running" ? "Ⅱ" : "▶"}</span>
+
           </button>
         </div>
       </form>
       {sub.last_error && <Notice error>{sub.last_error}</Notice>}
-      <div className="control-foot">
-        <span className={"status-dot " + (sub.stream_live ? "online" : "")} />
-        {sub.stream_live === true
-          ? "Stream is live"
-          : sub.stream_live === false
-            ? "Stream is offline"
-            : "Stream status not yet confirmed"}
-      </div>
     </div>
   );
 }
