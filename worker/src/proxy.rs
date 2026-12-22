@@ -20,19 +20,41 @@ use tokio_rustls::{
     rustls::{pki_types::ServerName, ClientConfig, RootCertStore},
     TlsConnector,
 };
+use tokio_postgres::Client;
 use tokio_socks::tcp::Socks5Stream;
 use tokio_tungstenite::{
     client_async_tls_with_config,
     tungstenite::client::IntoClientRequest,
     MaybeTlsStream, WebSocketStream,
 };
-static NEXT_API: AtomicUsize = AtomicUsize::new(0);
-static NEXT_TOKEN: AtomicUsize = AtomicUsize::new(0);
+static NEXT_ROUTE: AtomicUsize = AtomicUsize::new(0);
 pub(crate) trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
 type Socket = Box<dyn Transport>;
 
-async fn load(name: &str) -> Result<Vec<Option<Url>>> {
+/// One proxy line from the saved list or a config file. A bare `localhost`
+/// selects a direct connection. `origin` names the source in error messages.
+fn parse_entry(line: &str, origin: &str) -> Result<Option<Url>> {
+    if line.eq_ignore_ascii_case("localhost") {
+        return Ok(None);
+    }
+    let normalized = if line.contains("://") {
+        line.to_string()
+    } else {
+        format!("http://{line}")
+    };
+    let url = Url::parse(&normalized)
+        .map_err(|_| anyhow::anyhow!("Invalid proxy ({origin})."))?;
+    if !["http", "https", "socks5", "socks5h"].contains(&url.scheme())
+        || url.host_str().is_none()
+        || url.port_or_known_default().is_none()
+    {
+        bail!("Unsupported proxy ({origin}).");
+    }
+    Ok(Some(url))
+}
+
+async fn load_file(name: &str) -> Result<Vec<Option<Url>>> {
     let directory = env::var("PROXY_DIR").unwrap_or("/app/proxies".into());
     let path = std::path::Path::new(&directory).join(name);
     let contents = match tokio::fs::read_to_string(path).await {
@@ -46,24 +68,36 @@ async fn load(name: &str) -> Result<Vec<Option<Url>>> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if line.eq_ignore_ascii_case("localhost") {
-            entries.push(None);
-            continue;
+        entries.push(parse_entry(line, &format!("line {} of {name}", i + 1))?);
+    }
+    Ok(entries)
+}
+
+/// Enabled proxies saved from the admin panel, used for the viewer connection.
+/// Falls back to the mounted config files when the saved list is empty, and to
+/// a direct connection when both are empty. Invalid saved entries are skipped,
+/// never fatal.
+async fn list(db: &Client) -> Result<Vec<Option<Url>>> {
+    let rows = db
+        .query("SELECT url FROM proxies WHERE enabled ORDER BY created_at, id", &[])
+        .await
+        .context("Could not read the proxy list.")?;
+    let mut entries = Vec::new();
+    for row in rows {
+        let raw: String = row.get(0);
+        match parse_entry(raw.trim(), "saved list") {
+            Ok(entry) => entries.push(entry),
+            Err(e) => tracing::warn!("Skipping invalid proxy entry: {e}"),
         }
-        let normalized = if line.contains("://") {
-            line.to_string()
-        } else {
-            format!("http://{line}")
-        };
-        let url = Url::parse(&normalized)
-            .map_err(|_| anyhow::anyhow!("Invalid proxy at line {} of {name}.", i + 1))?;
-        if !["http", "https", "socks5", "socks5h"].contains(&url.scheme())
-            || url.host_str().is_none()
-            || url.port_or_known_default().is_none()
-        {
-            bail!("Unsupported proxy at line {} of {name}.", i + 1);
-        }
-        entries.push(Some(url));
+    }
+    if entries.is_empty() {
+        entries = load_file("tokens.txt").await?;
+    }
+    if entries.is_empty() {
+        entries = load_file("default.txt").await?;
+    }
+    if entries.is_empty() {
+        entries.push(None);
     }
     let mut seen = HashSet::new();
     entries.retain(|entry| seen.insert(entry.clone()));
@@ -75,23 +109,19 @@ pub enum AttemptError {
     Stop(anyhow::Error),
 }
 
-pub async fn with_rotation<T, F, Fut>(token: bool, max_attempts: usize, mut attempt: F) -> Result<T>
+pub async fn with_rotation<T, F, Fut>(
+    db: &Client,
+    max_attempts: usize,
+    mut attempt: F,
+) -> Result<T>
 where
     F: FnMut(Option<Url>) -> Fut,
     Fut: Future<Output = std::result::Result<T, AttemptError>>,
 {
-    let mut entries = if token {
-        load("tokens.txt").await?
-    } else {
-        Vec::new()
-    };
-    if entries.is_empty() {
-        entries = load("default.txt").await?;
-    }
-    if entries.is_empty() {
-        entries.push(None);
-    }
-    let next = if token { &NEXT_TOKEN } else { &NEXT_API };
+    // ponytail: the list is re-read per connection (not cached), so an admin
+    // edit applies to the next token/connection without a worker restart.
+    let entries = list(db).await?;
+    let next = &NEXT_ROUTE;
     let len = entries.len();
     let start = next.fetch_add(1, Ordering::Relaxed) % len;
     let count = max_attempts.min(len);

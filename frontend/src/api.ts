@@ -32,6 +32,9 @@ export type Subscription = {
   expires_at: string;
   start_delay_seconds: number;
   ramp_seconds: number;
+  fluctuation_percent: number;
+  ramp_start_percent: number;
+  ramp_end_percent: number;
 };
 export type Event = {
   id: string;

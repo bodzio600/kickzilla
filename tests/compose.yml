@@ -16,6 +16,7 @@ services:
     image: kickzilla-backend:local
     environment:
       DATABASE_URL: postgres://kickzilla_test:${POSTGRES_PASSWORD}@db:5432/kickzilla_test
+      PROXY_CHECK_TARGET: mock:8080
     depends_on:
       db: { condition: service_healthy }
     healthcheck:

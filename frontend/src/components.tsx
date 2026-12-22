@@ -185,6 +185,14 @@ const series = [
   { key: "observed_viewers", name: "Kick viewers", color: "#79baff" },
 ] as const;
 
+// Ramp shape only; how long arrival takes is the subscription's Connection ramp.
+const arrivalStyles = [
+  ["0,0", "Gentle: slow start, slow finish"],
+  ["50,50", "Steady: even pace"],
+  ["100,0", "Fast start: most viewers early"],
+  ["100,100", "Fast: quick bursts at start and end"],
+] as const;
+
 export function ViewerChart({ samples }: { samples: Sample[] }) {
   const id = useId();
   const [minutes, setMinutes] = useState(0);
@@ -284,6 +292,9 @@ export function ViewerControls({
     [target, setTarget] = useState(sub.target_viewers),
     [delay, setDelay] = useState(sub.start_delay_seconds),
     [ramp, setRamp] = useState(sub.ramp_seconds),
+    [rampStart, setRampStart] = useState(sub.ramp_start_percent),
+    [rampEnd, setRampEnd] = useState(sub.ramp_end_percent),
+    [fluctuation, setFluctuation] = useState(sub.fluctuation_percent),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [saved, setSaved] = useState(false);
@@ -291,7 +302,9 @@ export function ViewerControls({
   const [versions,setVersions] = useState<Snapshot[]>([]);
   const [historyError,setHistoryError] = useState(false);
   const dirty = channel.trim().toLowerCase() !== sub.channel || target !== sub.target_viewers ||
-    delay !== sub.start_delay_seconds || ramp !== sub.ramp_seconds;
+    delay !== sub.start_delay_seconds || ramp !== sub.ramp_seconds ||
+    rampStart !== sub.ramp_start_percent || rampEnd !== sub.ramp_end_percent ||
+    fluctuation !== sub.fluctuation_percent;
   useEffect(()=>{
     let active=true;
     api<Snapshot[]>("/subscriptions/"+sub.id+"/history")
@@ -304,6 +317,9 @@ export function ViewerControls({
     setDelay(settings.start_delay_seconds);
     setTarget(settings.target_viewers);
     setRamp(settings.ramp_seconds);
+    setRampStart(sub.ramp_start_percent);
+    setRampEnd(sub.ramp_end_percent);
+    setFluctuation(sub.fluctuation_percent);
     setSaved(false);
     setError("");
   }
@@ -320,6 +336,9 @@ export function ViewerControls({
         targetViewers: target,
         startDelaySeconds: delay,
         rampSeconds: ramp,
+        fluctuationPercent: fluctuation,
+        rampStartPercent: rampStart,
+        rampEndPercent: rampEnd,
       });
       await refresh();
       setSaved(true);
@@ -418,6 +437,41 @@ export function ViewerControls({
             >
               {options([0,15,30,60,120,180,300,600,900,1200,1500,1800,2100,2400,2700,3000,3300,3600],ramp)}
             </select>
+          </label>
+        </div>
+        <div className="form-columns">
+          <label>
+            Arrival style
+            <select
+              value={`${rampStart},${rampEnd}`}
+              onChange={(e) => {
+                const [start, end] = e.target.value.split(",").map(Number);
+                setRampStart(start);
+                setRampEnd(end);
+                setSaved(false);
+              }}
+              disabled={expired}
+            >
+              {arrivalStyles.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {!arrivalStyles.some(([v]) => v === `${rampStart},${rampEnd}`) && (
+                <option value={`${rampStart},${rampEnd}`}>Custom ({rampStart} / {rampEnd})</option>
+              )}
+            </select>
+          </label>
+          <label>
+            Natural fluctuation
+            <input
+              type="number"
+              min={0}
+              max={20}
+              value={fluctuation}
+              onChange={(e) => {
+                setFluctuation(+e.target.value);
+                setSaved(false);
+              }}
+              disabled={expired}
+            />
+            <small className="muted">% of target wandering (0 = off)</small>
           </label>
         </div>
         {error && <Notice error>{error}</Notice>}

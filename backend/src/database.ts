@@ -21,6 +21,8 @@ export class Database implements OnModuleInit, OnModuleDestroy {
       await c.query(readFileSync("migrations/006_viewer_settings.sql", "utf8"));
       await c.query(readFileSync("migrations/007_login_alias.sql", "utf8"));
       await c.query(readFileSync("migrations/008_default_ramp.sql", "utf8"));
+      await c.query(readFileSync("migrations/009_proxies.sql", "utf8"));
+      await c.query(readFileSync("migrations/010_subscription_ramp.sql", "utf8"));
       await c.query("COMMIT");
     } catch (e) {
       await c.query("ROLLBACK");

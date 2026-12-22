@@ -7,9 +7,6 @@ type Settings = {
   proxy_attempts: number;
   provider_timeout_seconds: number;
   channel_check_seconds: number;
-  fluctuation_percent: number;
-  ramp_start_percent: number;
-  ramp_end_percent: number;
   updated_at: string;
 };
 type AdminSubscription = {
@@ -31,10 +28,20 @@ type Ticket = {
   created_at: string;
 };
 type Page<T> = { items: T[]; hasMore: boolean };
+type Proxy = {
+  id: string;
+  url: string;
+  enabled: boolean;
+  checked_at: string | null;
+  check_ok: boolean | null;
+  check_error: string | null;
+  created_at: string;
+};
 type Update = (id: string, values: object) => void;
 
 const sections = [
   ["settings", "Worker settings"],
+  ["proxies", "Proxies"],
   ["users", "Users"],
   ["subscriptions", "Subscriptions"],
   ["tickets", "Support tickets"],
@@ -43,17 +50,6 @@ const advancedFields = [
   ["proxy_attempts", "Maximum proxy attempts per request", 1, 5],
   ["provider_timeout_seconds", "Provider timeout (seconds)", 3, 30],
   ["channel_check_seconds", "Channel check interval (seconds)", 5, 120],
-] as const;
-const numberFields = [
-  ...advancedFields,
-  ["fluctuation_percent", "Natural fluctuation, % of target (0 = off)", 0, 20],
-] as const;
-// Curve shape only; how long arrival takes is each channel's "Connection ramp".
-const arrivalStyles = [
-  ["0,0", "Gentle: slow start, slow finish"],
-  ["50,50", "Steady: even pace"],
-  ["100,0", "Fast start: most viewers early"],
-  ["100,100", "Fast: quick bursts at start and end"],
 ] as const;
 const date = (value: string) => new Date(value).toLocaleString();
 
@@ -77,6 +73,7 @@ export function AdminPanel() {
         ))}
       </nav>
       {section === "settings" && <WorkerSettings />}
+      {section === "proxies" && <ProxyList />}
       {section === "users" && (
         <AdminList<User & { created_at: string }>
           key="users"
@@ -172,12 +169,9 @@ function WorkerSettings() {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const [rampStart, rampEnd] = String(form.get("arrival")).split(",").map(Number);
-    const values = {
-      ...Object.fromEntries(numberFields.map(([key]) => [key, Number(form.get(key))])),
-      ramp_start_percent: rampStart,
-      ramp_end_percent: rampEnd,
-    };
+    const values = Object.fromEntries(
+      advancedFields.map(([key]) => [key, Number(form.get(key))]),
+    );
     setBusy(true);
     setError("");
     setStatus("");
@@ -199,20 +193,7 @@ function WorkerSettings() {
       {settings ? (
         <form className="form-stack" onSubmit={save} key={settings.updated_at}>
           <div className="admin-settings-grid">
-            <label>
-              Arrival style
-              <select name="arrival" disabled={busy}
-                defaultValue={`${settings.ramp_start_percent},${settings.ramp_end_percent}`}>
-                {arrivalStyles.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                {!arrivalStyles.some(([v]) => v === `${settings.ramp_start_percent},${settings.ramp_end_percent}`) && (
-                  <option value={`${settings.ramp_start_percent},${settings.ramp_end_percent}`}>
-                    Custom ({settings.ramp_start_percent} / {settings.ramp_end_percent})
-                  </option>
-                )}
-              </select>
-              <small className="muted">To make viewers arrive sooner, shorten the channel's Connection ramp in Viewer engine.</small>
-            </label>
-            {numberFields.slice(advancedFields.length).map(([key, label, min, max]) => (
+            {advancedFields.map(([key, label, min, max]) => (
               <label key={key}>
                 {label}
                 <input name={key} type="number" min={min} max={max}
@@ -220,24 +201,121 @@ function WorkerSettings() {
               </label>
             ))}
           </div>
-          <details>
-            <summary>Advanced connection settings</summary>
-            <div className="admin-settings-grid">
-              {advancedFields.map(([key, label, min, max]) => (
-                <label key={key}>
-                  {label}
-                  <input name={key} type="number" min={min} max={max}
-                    defaultValue={settings[key]} required disabled={busy} />
-                </label>
-              ))}
-            </div>
-          </details>
           <div className="admin-toolbar">
             <button className="button primary" disabled={busy}>Save worker settings</button>
             <small className="muted">Last saved {date(settings.updated_at)}</small>
           </div>
         </form>
       ) : !error && <p role="status">Loading settings…</p>}
+    </section>
+  );
+}
+
+function ProxyList() {
+  const [items, setItems] = useState<Proxy[]>();
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    try {
+      setItems((await api<{ items: Proxy[] }>("/admin/proxies")).items);
+    } catch (error) {
+      setError((error as Error).message);
+    }
+  }
+  useEffect(() => { load(); }, []);
+
+  async function run(action: () => Promise<void>, message: string) {
+    setBusy(true);
+    setError("");
+    setStatus("");
+    try {
+      await action();
+      await load();
+      setStatus(message);
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel" aria-label="Proxies">
+      {error && <Notice error>{error}</Notice>}
+      {status && <Notice>{status}</Notice>}
+      <form className="form-stack" onSubmit={(event) => {
+        event.preventDefault();
+        void run(async () => {
+          await api("/admin/proxies", "POST", { url: value });
+          setValue("");
+        }, "Proxy added.");
+      }}>
+        <label>
+          Add a proxy
+          <input
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            placeholder="host:port or socks5://user:pass@host:port"
+            required
+            disabled={busy}
+          />
+          <small className="muted">
+            The worker uses this list to generate the viewer token and open the watching WebSocket.
+          </small>
+        </label>
+        <div className="admin-toolbar">
+          <button className="button primary" disabled={busy || !value.trim()}>Add proxy</button>
+          <small className="muted">192.168.1.32:10101 is added by default at startup.</small>
+        </div>
+      </form>
+      {items?.length ? (
+        <div className="admin-table-scroll" tabIndex={0} role="region" aria-label="proxies">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th scope="col">Proxy</th>
+                <th scope="col">Enabled</th>
+                <th scope="col">Last check</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((proxy) => (
+                <tr key={proxy.id}>
+                  <td>{proxy.url}</td>
+                  <td>{proxy.enabled ? "Yes" : "No"}</td>
+                  <td>
+                    {proxy.checked_at
+                      ? `${date(proxy.checked_at)} — ${proxy.check_ok ? "works" : "failed"}${proxy.check_error ? `: ${proxy.check_error}` : ""}`
+                      : "Not checked yet"}
+                  </td>
+                  <td>
+                    <button className="button secondary" disabled={busy}
+                      onClick={() => void run(async () => {
+                        await api(`/admin/proxies/${proxy.id}/check`, "POST");
+                      }, "Proxy checked.")}>Check</button>{" "}
+                    <button className="button secondary" disabled={busy}
+                      onClick={() => void run(async () => {
+                        await api(`/admin/proxies/${proxy.id}`, "PATCH", { enabled: !proxy.enabled });
+                      }, proxy.enabled ? "Proxy disabled." : "Proxy enabled.")}>
+                      {proxy.enabled ? "Disable" : "Enable"}
+                    </button>{" "}
+                    <button className="button secondary" disabled={busy}
+                      onClick={() => void run(async () => {
+                        await api(`/admin/proxies/${proxy.id}`, "DELETE");
+                      }, "Proxy removed.")}>Remove</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : items && !error ? (
+        <p role="status">No proxies saved; the worker falls back to the mounted proxy files.</p>
+      ) : null}
     </section>
   );
 }

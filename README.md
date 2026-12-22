@@ -71,7 +71,9 @@ Point a separately configured HTTPS reverse proxy for that domain to `http://127
 
 ### Administration
 
-The Administration link appears in the dashboard for accounts with `users.is_admin = true`. The panel lists accounts, starts or pauses active subscriptions, and closes or reopens support tickets. Worker settings are stored in `app_settings`. The worker refreshes them every three seconds. The provider timeout applies to HTTP requests and WebSocket setup. The channel check interval controls how often a running subscription looks up its stream. The viewer fluctuation is the maximum number of connections the count drifts above or below the target once the ramp finishes (`0` disables it), and the ramp ease-in strength makes the ramp start gently and accelerate instead of climbing at a constant rate.
+The Administration link appears in the dashboard for accounts with `users.is_admin = true`. The panel lists accounts, manages the proxy list, starts or pauses active subscriptions, and closes or reopens support tickets. Worker settings are stored in `app_settings`. The worker refreshes them every three seconds. The provider timeout applies to HTTP requests and WebSocket setup. The channel check interval controls how often a running subscription looks up its stream.
+
+Arrival style, natural fluctuation and the connection ramp are per-channel settings a subscriber edits in their own Viewer engine, so each subscription tunes its own crowd. Channel lookups use the direct connection; the saved proxy list (default `192.168.1.32:10101`, added at startup) is used only for the viewer token and watching WebSocket. Proxies are stored in `proxies`, editable and testable from the panel; each entry can be checked with an HTTP CONNECT (or a SOCKS5 handshake) probe.
 
 To grant access to an existing account, set its role from PostgreSQL using its exact login email:
 
@@ -84,7 +86,7 @@ UPDATE users SET is_admin = true WHERE email = 'owner@example.test';
 - React landing page using the original images, palette, typography, section layouts and adapted copy.
 - Register, sign in/out, profile editing and password changes. Password changes revoke existing sessions.
 - One 30-minute trial per account with a limit of 20 viewer connections, initially paused. The clock starts on activation and continues while paused or offline.
-- Viewer channel, target count, start delay, ramp, start and pause controls.
+- Viewer channel, target count, start delay, connection ramp, arrival style and natural fluctuation, per channel, with start and pause controls.
 - Separate Rust worker with stream detection, WebSocket sessions, reconnects, connection metrics, runtime heartbeat and error reporting.
 - Real connection history, provider-reported channel count, activity log and JSON export.
 - Persistent support requests and service status page.

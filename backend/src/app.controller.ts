@@ -293,6 +293,9 @@ export class AppController {
         desiredState: z.enum(["running", "paused"]).optional(),
         startDelaySeconds: z.number().int().min(0).max(300).optional(),
         rampSeconds: z.number().int().min(0).max(3600).optional(),
+        fluctuationPercent: z.number().int().min(0).max(20).optional(),
+        rampStartPercent: z.number().int().min(0).max(100).optional(),
+        rampEndPercent: z.number().int().min(0).max(100).optional(),
       }),
       body,
     );
@@ -330,16 +333,21 @@ export class AppController {
       }
       const next = await c.query(
         `UPDATE subscriptions SET channel=$1,target_viewers=$2,desired_state=$3,
-         start_delay_seconds=$4,ramp_seconds=$5,updated_at=now(),
+         start_delay_seconds=$4,ramp_seconds=$5,
+         fluctuation_percent=$6,ramp_start_percent=$7,ramp_end_percent=$8,
+         updated_at=now(),
          session_started_at=CASE WHEN $3='paused' THEN NULL
            WHEN desired_state='paused' OR channel<>$1 THEN now()
-           ELSE session_started_at END WHERE id=$6 RETURNING *`,
+           ELSE session_started_at END WHERE id=$9 RETURNING *`,
         [
           b.channel ?? s.channel,
           b.targetViewers ?? s.target_viewers,
           b.desiredState ?? s.desired_state,
           b.startDelaySeconds ?? s.start_delay_seconds,
           b.rampSeconds ?? s.ramp_seconds,
+          b.fluctuationPercent ?? s.fluctuation_percent,
+          b.rampStartPercent ?? s.ramp_start_percent,
+          b.rampEndPercent ?? s.ramp_end_percent,
           id,
         ],
       );

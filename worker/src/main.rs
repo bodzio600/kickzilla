@@ -27,17 +27,13 @@ struct WorkerSettings {
     proxy_attempts: usize,
     provider_timeout: Duration,
     channel_check_interval: Duration,
-    fluctuation_percent: i32,
-    ramp_start: f64,
-    ramp_end: f64,
 }
 
 impl WorkerSettings {
     async fn load(db: &Db) -> Result<Self> {
         let row = db
             .query_one(
-                "SELECT proxy_attempts, provider_timeout_seconds, channel_check_seconds,
-                        fluctuation_percent, ramp_start_percent, ramp_end_percent
+                "SELECT proxy_attempts, provider_timeout_seconds, channel_check_seconds
                  FROM app_settings WHERE id='worker'",
                 &[],
             )
@@ -47,9 +43,6 @@ impl WorkerSettings {
             proxy_attempts: row.get::<_, i32>(0) as usize,
             provider_timeout: Duration::from_secs(row.get::<_, i32>(1) as u64),
             channel_check_interval: Duration::from_secs(row.get::<_, i32>(2) as u64),
-            fluctuation_percent: row.get::<_, i32>(3),
-            ramp_start: row.get::<_, i32>(4) as f64 / 100.0,
-            ramp_end: row.get::<_, i32>(5) as f64 / 100.0,
         })
     }
 }
@@ -111,6 +104,9 @@ struct Config {
     target: i32,
     delay: i32,
     ramp: i32,
+    fluctuation: i32,
+    ramp_start: i32,
+    ramp_end: i32,
 }
 struct Runtime {
     count: AtomicI32,
@@ -175,32 +171,22 @@ async fn channel_info(
     channel: &str,
     settings: WorkerSettings,
 ) -> Result<(i64, Option<i64>, Option<i32>)> {
+    // Channel lookups go over the direct internet. Proxies are reserved for the
+    // viewer connection (token + watching WebSocket) in `connection`.
     let url = format!("{}/api/v2/channels/{}", http_base(), channel);
-    let response = proxy::with_rotation(false, settings.proxy_attempts, |selected_proxy| {
-        let url = &url;
-        async move {
-            let http = curl::client(selected_proxy.as_ref(), settings.provider_timeout)
-                .map_err(AttemptError::Retry)?;
-            let response = curl::send(http.get(url.as_str()), selected_proxy.is_some()).await?;
-            let code = response.status();
-            // A non-2xx through a proxy almost always means that exit IP is
-            // banned by Kick (Cloudflare 403), not a real answer. Rotate to the
-            // next route instead of failing on the first proxy — the original
-            // bot loops over proxies on any non-200 for the same reason.
-            if code.as_u16() == 404 {
-                return Err(AttemptError::Stop(anyhow::anyhow!(
-                    "Channel not found (HTTP 404)."
-                )));
-            }
-            if !code.is_success() {
-                return Err(AttemptError::Retry(anyhow::anyhow!(
-                    "Channel lookup returned HTTP {code}."
-                )));
-            }
-            Ok(response)
-        }
-    })
-    .await?;
+    let http = curl::client(None, settings.provider_timeout)
+        .context("Could not initialize HTTP client.")?;
+    let response = match curl::send(http.get(url.as_str()), false).await {
+        Ok(response) => response,
+        Err(AttemptError::Retry(error) | AttemptError::Stop(error)) => return Err(error),
+    };
+    let code = response.status();
+    if code.as_u16() == 404 {
+        bail!("Channel not found (HTTP 404).");
+    }
+    if !code.is_success() {
+        bail!("Channel lookup returned HTTP {code}.");
+    }
     let v: Value = response.json().await?;
     let id = v["id"].as_i64().context("Channel response has no ID.")?;
     Ok((
@@ -212,6 +198,7 @@ async fn channel_info(
 async fn connection(
     channel_id: i64,
     stream_id: i64,
+    db: &Db,
     runtime: Arc<Runtime>,
     settings: WorkerSettings,
 ) -> Result<()> {
@@ -224,7 +211,7 @@ async fn connection(
     );
     let socket_url = url::Url::parse(&format!("{ws_base}/viewer/v1/connect"))
         .context("Invalid provider WebSocket URL.")?;
-    let mut socket = proxy::with_rotation(true, settings.proxy_attempts, |selected_proxy| {
+    let mut socket = proxy::with_rotation(db, settings.proxy_attempts, |selected_proxy| {
         let token_url = &token_url;
         let mut socket_url = socket_url.clone();
         async move {
@@ -297,12 +284,45 @@ async fn connection(
         }
     }
 }
+/// Connection tasks for one job. Aborting the owning job drops this collection,
+/// which aborts every socket task — without this, dropping a bare `JoinHandle`
+/// detaches it and a paused or removed job leaves its viewers connected.
+struct Connections(Vec<JoinHandle<()>>);
+impl Connections {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+    fn push(&mut self, handle: JoinHandle<()>) {
+        self.0.push(handle);
+    }
+    fn pop(&mut self) -> Option<JoinHandle<()>> {
+        self.0.pop()
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    fn abort_all(&mut self) {
+        for handle in self.0.drain(..) {
+            handle.abort();
+        }
+    }
+}
+impl Drop for Connections {
+    fn drop(&mut self) {
+        self.abort_all();
+    }
+}
+
 /// One connection worker: connect and, whenever the socket drops, back off and
 /// retry. It runs until aborted (target lowered, stream ended, job stopped).
 fn spawn_connection(
-    tasks: &mut Vec<JoinHandle<()>>,
+    tasks: &mut Connections,
     channel_id: i64,
     stream_id: i64,
+    db: Arc<Db>,
     runtime: Arc<Runtime>,
     settings: watch::Receiver<WorkerSettings>,
 ) {
@@ -311,7 +331,7 @@ fn spawn_connection(
         loop {
             let request_settings = *settings.borrow();
             let started = Instant::now();
-            if let Err(e) = connection(channel_id, stream_id, runtime.clone(), request_settings).await
+            if let Err(e) = connection(channel_id, stream_id, &db, runtime.clone(), request_settings).await
             {
                 *runtime.error.lock().await = Some(e.to_string());
             }
@@ -325,12 +345,6 @@ fn spawn_connection(
     }));
 }
 
-fn abort_all(tasks: &mut Vec<JoinHandle<()>>) {
-    for handle in tasks.drain(..) {
-        handle.abort();
-    }
-}
-
 async fn run_job(
     identity: Config,
     runtime: Arc<Runtime>,
@@ -341,7 +355,7 @@ async fn run_job(
     // Connections live in a plain Vec of handles, so growing the target adds
     // tasks and shrinking it aborts the tail — existing sockets are never torn
     // down by a settings change (only a channel/stream change resets them).
-    let mut tasks: Vec<JoinHandle<()>> = Vec::new();
+    let mut tasks = Connections::new();
     let mut current: Option<(i64, i64)> = None; // (channel_id, stream_id) while live
     let mut last_stream = None;
     let mut last_error = String::new();
@@ -372,7 +386,7 @@ async fn run_job(
                         }
                         if let Some(stream_id) = stream_id {
                             if last_stream != Some(stream_id) {
-                                abort_all(&mut tasks);
+                                tasks.abort_all();
                                 drift = 0.0;
                                 last_stream = Some(stream_id);
                                 current = Some((channel_id, stream_id));
@@ -391,7 +405,7 @@ async fn run_job(
                         } else if offline_checks >= 2 || current.is_none() {
                             // One "offline" answer can be a provider glitch; only a
                             // second one in a row ends the stream's connections.
-                            abort_all(&mut tasks);
+                            tasks.abort_all();
                             current = None;
                             last_stream = None;
                             start_at = None;
@@ -412,7 +426,12 @@ async fn run_job(
                     }
                 }
             }
-            changed = settings.changed() => if changed.is_err() { return; },
+            changed = settings.changed() => {
+                if changed.is_err() { return; }
+                // Honor a shortened channel-check interval at once instead of
+                // waiting out the previously scheduled (longer) gap.
+                next_check = Instant::now() + settings.borrow().channel_check_interval;
+            },
             changed = config_rx.changed() => if changed.is_err() { return; },
         }
         if let Some((channel_id, stream_id)) = current {
@@ -428,24 +447,28 @@ async fn run_job(
                 // Ramp: `target` connections spread over `ramp` seconds along a
                 // smoothstep curve, so viewers trickle in slowly at first and
                 // again near the end (ramp <= 0 reaches the target at once).
-                // The whole time the level wanders by `fluctuation_percent`
-                // so the chart never sits flat.
-                let worker = *settings.borrow();
+                // The whole time the level wanders by the subscription's
+                // fluctuation percent so the chart never sits flat.
                 let elapsed = Instant::now().saturating_duration_since(ramp_begin).as_secs_f64();
                 let k = if ramp <= 0.0 {
                     1.0
                 } else {
                     (elapsed / ramp).min(1.0)
                 };
-                let curve = ramp_curve(worker.ramp_start, worker.ramp_end, k);
+                let curve = ramp_curve(
+                    requested.ramp_start as f64 / 100.0,
+                    requested.ramp_end as f64 / 100.0,
+                    k,
+                );
                 let level = curve * target as f64;
-                drift = fluctuate(&mut rng, drift, worker.fluctuation_percent as f64 / 100.0);
+                drift = fluctuate(&mut rng, drift, requested.fluctuation as f64 / 100.0);
                 let desired = desired_connections(level, drift, target);
                 while tasks.len() < desired {
                     spawn_connection(
                         &mut tasks,
                         channel_id,
                         stream_id,
+                        db.clone(),
                         runtime.clone(),
                         settings.clone(),
                     );
@@ -531,8 +554,8 @@ async fn main() -> Result<()> {
           });
           db.execute("INSERT INTO worker_runtime(id,last_seen,version) VALUES('main',now(),'1.0.0') ON CONFLICT(id) DO UPDATE SET last_seen=now(),version=EXCLUDED.version",&[]).await?;
           db.execute("UPDATE subscriptions SET status='expired',active_viewers=0 WHERE expires_at<=now() AND status<>'expired'",&[]).await?;
-          let rows=db.query("SELECT id,channel,target_viewers,start_delay_seconds,ramp_seconds FROM subscriptions WHERE desired_state='running' AND expires_at>now() ORDER BY created_at",&[]).await?;
-          let configs:Vec<Config>=rows.into_iter().map(|r|Config{id:r.get(0),channel:r.get(1),target:r.get(2),delay:r.get(3),ramp:r.get(4)}).collect();
+          let rows=db.query("SELECT id,channel,target_viewers,start_delay_seconds,ramp_seconds,fluctuation_percent,ramp_start_percent,ramp_end_percent FROM subscriptions WHERE desired_state='running' AND expires_at>now() ORDER BY created_at",&[]).await?;
+          let configs:Vec<Config>=rows.into_iter().map(|r|Config{id:r.get(0),channel:r.get(1),target:r.get(2),delay:r.get(3),ramp:r.get(4),fluctuation:r.get(5),ramp_start:r.get(6),ramp_end:r.get(7)}).collect();
           // Restart only when the channel changed or the task died — a target
           // or ramp change is pushed into the running job so its existing
           // connections survive (see run_job's ramp reconciliation).

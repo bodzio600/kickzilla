@@ -1,27 +1,32 @@
 import {
+  BadRequestException,
   Body,
+  ConflictException,
   Controller,
+  Delete,
   Get,
   NotFoundException,
   Param,
   Patch,
+  Post,
   Query,
   UseGuards,
 } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { parse } from "./app.controller";
 import { AdminGuard, SessionGuard } from "./auth";
 import { Database } from "./database";
+import { checkProxy, normalizeProxy } from "./proxy-check";
 
 const pageSize = 25;
 const pageNumber = z.coerce.number().int().min(1).max(100000).default(1);
+const proxyColumns =
+  "id, url, enabled, checked_at, check_ok, check_error, created_at";
 const settings = z.strictObject({
   proxy_attempts: z.number().int().min(1).max(5),
   provider_timeout_seconds: z.number().int().min(3).max(30),
   channel_check_seconds: z.number().int().min(5).max(120),
-  fluctuation_percent: z.number().int().min(0).max(20),
-  ramp_start_percent: z.number().int().min(0).max(100),
-  ramp_end_percent: z.number().int().min(0).max(100),
 });
 
 @Controller("api/admin")
@@ -32,7 +37,7 @@ export class AdminController {
   @Get("settings")
   async settings() {
     const result = await this.db.pool.query(
-      "SELECT proxy_attempts, provider_timeout_seconds, channel_check_seconds, fluctuation_percent, ramp_start_percent, ramp_end_percent, updated_at FROM app_settings WHERE id='worker'",
+      "SELECT proxy_attempts, provider_timeout_seconds, channel_check_seconds, updated_at FROM app_settings WHERE id='worker'",
     );
     return result.rows[0];
   }
@@ -42,19 +47,88 @@ export class AdminController {
     const values = parse(settings, body);
     const result = await this.db.pool.query(
       `UPDATE app_settings SET proxy_attempts=$1, provider_timeout_seconds=$2,
-       channel_check_seconds=$3, fluctuation_percent=$4, ramp_start_percent=$5,
-       ramp_end_percent=$6, updated_at=now() WHERE id='worker'
-       RETURNING proxy_attempts, provider_timeout_seconds, channel_check_seconds, fluctuation_percent, ramp_start_percent, ramp_end_percent, updated_at`,
+       channel_check_seconds=$3, updated_at=now() WHERE id='worker'
+       RETURNING proxy_attempts, provider_timeout_seconds, channel_check_seconds, updated_at`,
       [
         values.proxy_attempts,
         values.provider_timeout_seconds,
         values.channel_check_seconds,
-        values.fluctuation_percent,
-        values.ramp_start_percent,
-        values.ramp_end_percent,
       ],
     );
     return result.rows[0];
+  }
+
+  @Get("proxies")
+  async proxies() {
+    const result = await this.db.pool.query(
+      `SELECT ${proxyColumns} FROM proxies ORDER BY created_at, id`,
+    );
+    return { items: result.rows };
+  }
+
+  @Post("proxies")
+  async addProxy(@Body() body: unknown) {
+    const { url } = parse(
+      z.strictObject({ url: z.string().trim().min(1).max(500) }),
+      body,
+    );
+    let normalized: string;
+    try {
+      normalized = normalizeProxy(url);
+    } catch (error) {
+      throw new BadRequestException((error as Error).message);
+    }
+    try {
+      const result = await this.db.pool.query(
+        `INSERT INTO proxies(id,url) VALUES($1,$2) RETURNING ${proxyColumns}`,
+        [randomUUID(), normalized],
+      );
+      return result.rows[0];
+    } catch (error: any) {
+      if (error.code === "23505")
+        throw new ConflictException("This proxy is already on the list.");
+      throw error;
+    }
+  }
+
+  @Patch("proxies/:id")
+  async setProxy(@Param("id") rawId: string, @Body() body: unknown) {
+    const id = parse(z.uuid(), rawId);
+    const { enabled } = parse(z.strictObject({ enabled: z.boolean() }), body);
+    const result = await this.db.pool.query(
+      `UPDATE proxies SET enabled=$2 WHERE id=$1 RETURNING ${proxyColumns}`,
+      [id, enabled],
+    );
+    if (!result.rowCount) throw new NotFoundException("Proxy not found.");
+    return result.rows[0];
+  }
+
+  @Delete("proxies/:id")
+  async deleteProxy(@Param("id") rawId: string) {
+    const id = parse(z.uuid(), rawId);
+    const result = await this.db.pool.query(
+      "DELETE FROM proxies WHERE id=$1",
+      [id],
+    );
+    if (!result.rowCount) throw new NotFoundException("Proxy not found.");
+    return { ok: true };
+  }
+
+  @Post("proxies/:id/check")
+  async checkProxyRoute(@Param("id") rawId: string) {
+    const id = parse(z.uuid(), rawId);
+    const found = await this.db.pool.query(
+      "SELECT url FROM proxies WHERE id=$1",
+      [id],
+    );
+    if (!found.rowCount) throw new NotFoundException("Proxy not found.");
+    const result = await checkProxy(found.rows[0].url);
+    const saved = await this.db.pool.query(
+      `UPDATE proxies SET checked_at=now(), check_ok=$2, check_error=$3
+       WHERE id=$1 RETURNING ${proxyColumns}`,
+      [id, result.ok, result.ok ? null : result.detail],
+    );
+    return saved.rows[0];
   }
 
   @Get("users")
