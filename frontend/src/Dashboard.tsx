@@ -1,3 +1,4 @@
+import { ChannelPreview } from "./ChannelPreview";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, NavLink, useLocation, useSearchParams } from "react-router-dom";
 import {
@@ -11,7 +12,7 @@ import {
   Eye,
   LayoutDashboard,
   LogOut,
-  Menu,
+  Menu, Search,
   Radio,
   Settings,
   Shield,
@@ -25,7 +26,6 @@ import {
   Brand,
   Notice,
   PlanCards,
-  StatusBadge,
   Unavailable,
   ViewerChart,
   ViewerControls,
@@ -58,7 +58,7 @@ export function Dashboard({
 }) {
   const [data, setData] = useState<DashboardData>(),
     [error, setError] = useState(""),
-    [samples, setSamples] = useState<Sample[]>([]),
+    [history, setHistory] = useState<{ id: string; samples: Sample[] }>(),
     [mobile, setMobile] = useState(false);
   const location = useLocation();
   const tab = location.pathname.split("/")[2] || "overview";
@@ -67,12 +67,13 @@ export function Dashboard({
       const d = await api<DashboardData>("/dashboard");
       setData(d);
       setError("");
-      if (d.subscriptions[0])
-        setSamples(
-          await api<Sample[]>(
-            "/subscriptions/" + d.subscriptions[0].id + "/samples",
-          ),
-        );
+      const current = d.subscriptions[0];
+      if (current) {
+        const samples = await api<Sample[]>(`/subscriptions/${current.id}/samples`);
+        setHistory({ id: current.id, samples });
+      } else {
+        setHistory(undefined);
+      }
     } catch (e) {
       setError((e as Error).message);
     }
@@ -105,6 +106,7 @@ export function Dashboard({
     }
   }
   const sub = data?.subscriptions[0];
+  const samples = history && history.id === sub?.id ? history.samples : [];
   const plan =
     sub?.plan_id === "trial"
       ? "Free trial"
@@ -140,14 +142,6 @@ export function Dashboard({
             </NavLink>
           ))}
         </nav>
-        <div className="sidebar-modules">
-          <div>
-            <span>💬</span>Chat bot <small>SOON</small>
-          </div>
-          <div>
-            <span>↗</span>Follow bot <small>SOON</small>
-          </div>
-        </div>
         <span className="nav-label">YOUR WORKSPACE</span>
         <nav>
           {navItems.slice(3).map(([to, label, Icon]) => (
@@ -191,6 +185,11 @@ export function Dashboard({
           </button>
         </div>
       </aside>
+      <nav className="dock" aria-label="Quick navigation">
+        {navItems.slice(0,4).map(([to,label,Icon],i) =>
+          <NavLink key={to} to={to} end={i===0} aria-label={label}><Icon size={19}/>{["Home","Viewers","Activity","Billing"][i]}</NavLink>)}
+        <button onClick={()=>setMobile(true)}><Menu size={19}/>More</button>
+      </nav>
       {mobile && (
         <button
           className="sidebar-shade"
@@ -218,13 +217,14 @@ export function Dashboard({
             </span>
           </div>
           <div>
+            <ChannelSearch />
             <Link to="/status" className="header-status">
               <span
                 className={
                   "status-dot " + (data?.worker.online ? "online" : "")
                 }
               />
-              {data?.worker.online ? "Engine online" : "Checking engine"}
+              {data ? (data.worker.online ? "Worker online" : "Worker offline") : "Checking worker"}
             </Link>
             <span className="header-divider" />
             <span className="initial small">
@@ -240,144 +240,78 @@ export function Dashboard({
             <>
               {tab === "overview" && (
                 <>
-                  <div className="page-heading">
+                  <div className="page-heading overview-heading">
                     <div>
-                      <span className="eyebrow">YOUR CITY. YOUR RULES.</span>
-                      <h1>
-                        Welcome back, {data.user.display_name.split(" ")[0]}.{" "}
-                        <span className="wave">✳</span>
-                      </h1>
-                      <p>
-                        Let’s make some noise. Here’s your stream at a glance.
-                      </p>
+                      <h1>Welcome back, <em>{data.user.display_name.split(" ")[0]}.</em></h1>
+
                     </div>
-                    <span className="date-label">
-                      {new Date().toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
-                    </span>
-                  </div>
-                  <div className="dashboard-hero">
-                    <div>
-                      <span className="badge green">
-                        <Zap size={12} />{" "}
-                        {sub ? "YOUR MONSTER IS HERE" : "READY WHEN YOU ARE"}
-                      </span>
-                      <h2>
-                        {sub
-                          ? "A little chaos."
-                          : "Your stream is a quiet city."}
-                        <br />
-                        <em>
-                          {sub ? "A lot of control." : "Release the kaiju."}
-                        </em>
-                      </h2>
-                      <p>
-                        {sub
-                          ? "Keep an eye on your crowd. Fine-tune the engine. Make the stream yours."
-                          : "Start with 20 viewer connections for 30 minutes. No card. No Kick password."}
-                      </p>
-                      <a
-                        href={sub ? "#viewer-controls" : "#trial"}
-                        className="button primary"
-                      >
-                        {sub ? "Open viewer controls" : "Hatch your free trial"}
-                        <ArrowUpRight size={17} />
+                    {sub && (
+                      <a href="#viewer-controls" className="button primary">
+                        Viewer settings <ArrowDownToLine size={16} aria-hidden="true" />
                       </a>
-                    </div>
-                    <div className="hero-stamp">
-                      <img
-                        src="/assets/avatars/rex.png"
-                        alt="kickZILLA mascot"
-                      />
-                      <span>ATOMIC VIEWERS</span>
-                    </div>
+                    )}
                   </div>
+                  {sub ? (
+                    <>
+                  <ChannelPreview channel={sub.channel} featured />
                   <div className="stats-grid">
                     <Metric
                       label="Connected sessions"
-                      value={String(sub?.active_viewers || 0)}
+                      value={sub.active_viewers.toLocaleString()}
                       icon={<Eye size={18} />}
-                      foot={
-                        sub
-                          ? `Target: ${sub.target_viewers} connections`
-                          : "Waiting for your first stream"
-                      }
+                      foot={`Target · ${sub.target_viewers.toLocaleString()}`}
+                      progress={{ current: sub.active_viewers, target: sub.target_viewers }}
                     />
                     <Metric
-                      label="Channel viewers"
-                      value={
-                        sub?.observed_viewers == null
-                          ? "—"
-                          : String(sub.observed_viewers)
-                      }
+                      label="Kick viewers"
+                      value={sub.observed_viewers?.toLocaleString() ?? "—"}
                       icon={<Radio size={18} />}
-                      foot="Reported by the provider"
+                      foot={sub.observed_viewers == null ? "No current reading" : "Reported by Kick"}
+                    />
+                    <Metric
+                      label="Engine status"
+                      value={statusLabelShort(sub.status)}
+                      icon={<Activity size={18} />}
+                      foot={
+                        sub.stream_live === true
+                          ? "Stream is live"
+                          : sub.stream_live === false
+                            ? "Stream is offline"
+                            : "Stream status unknown"
+                      }
                     />
                     <Metric
                       label="Your plan"
                       value={plan}
                       icon={<Zap size={18} />}
-                      foot={
-                        sub
-                          ? "Up to " + sub.viewer_limit + " viewer connections"
-                          : "Your free trial is ready"
-                      }
-                    />
-                    <Metric
-                      label="Engine status"
-                      value={sub ? statusLabelShort(sub.status) : "Standing by"}
-                      icon={<Activity size={18} />}
-                      foot={
-                        sub
-                          ? `Expires ${new Date(sub.expires_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
-                          : "Start when you’re ready"
-                      }
+                      foot={`Expires ${new Date(sub.expires_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`}
                     />
                   </div>
-                  {sub ? (
-                    <div className="dashboard-grid" id="viewer-controls">
+                    <div className="dashboard-grid overview-grid">
                       <div className="panel">
                         <div className="panel-title">
-                          <div>
-                            <span className="eyebrow">THE BIG PICTURE</span>
-                            <h3>Viewer activity</h3>
-                          </div>
-                          <span className="badge neutral">Last 24 hours</span>
+                          <h2>Viewer activity</h2>
                         </div>
                         <ViewerChart samples={samples} />
-                        <div className="chart-caption">
-                          <span className="status-dot online" /> Actual session
-                          metrics · Live
-                        </div>
                       </div>
-                      <ViewerControls
-                        key={sub.id}
-                        sub={sub}
-                        refresh={refresh}
-                      />
+                      <ViewerControls key={sub.id} sub={sub} refresh={refresh} />
                     </div>
+                    </>
                   ) : (
                     <TrialForm
                       used={Boolean(data.user.trial_used)}
                       refresh={refresh}
                     />
                   )}
-                  <Unavailable />
                   <ActivityList events={data.events.slice(0, 5)} compact />
                 </>
               )}
               {tab === "viewers" && (
                 <>
-                  <PageTitle
-                    eyebrow="ATOMIC VIEWERS"
-                    title="The engine room."
-                    description="Control your channel and connection target. The worker applies changes within a few seconds."
-                  />
+                  <div className="page-heading"><h1>Viewer engine</h1></div>
                   {sub ? (
                     <>
+                      <ChannelPreview channel={sub.channel} featured />
                       <div className="dashboard-grid">
                         <ViewerControls
                           key={sub.id}
@@ -386,15 +320,9 @@ export function Dashboard({
                         />
                         <div className="panel">
                           <div className="panel-title">
-                            <h3>Connection activity</h3>
-                            <StatusBadge status={sub.status} />
+                            <h2>Viewer activity</h2>
                           </div>
                           <ViewerChart samples={samples} />
-                          <p className="muted">
-                            A connected socket is not a guaranteed counted
-                            viewer. Reported channel viewers are shown
-                            separately.
-                          </p>
                         </div>
                       </div>
                     </>
@@ -404,7 +332,6 @@ export function Dashboard({
                       refresh={refresh}
                     />
                   )}
-                  <Unavailable />
                 </>
               )}
               {tab === "activity" && (
@@ -446,8 +373,7 @@ export function Dashboard({
               )}
               <footer className="dashboard-footer">
                 <span>
-                  © 2026 kickZILLA <span className="dot-separator">·</span> A
-                  little chaos. A lot of control.
+                  © 2026 kickZILLA
                 </span>
                 <div>
                   <Link to="/terms">Terms & privacy</Link>
@@ -486,11 +412,13 @@ function Metric({
   value,
   icon,
   foot,
+  progress,
 }: {
   label: string;
   value: string;
   icon: React.ReactNode;
   foot: string;
+  progress?: { current: number; target: number };
 }) {
   return (
     <div className="metric">
@@ -500,6 +428,13 @@ function Metric({
       </div>
       <strong>{value}</strong>
       <small>{foot}</small>
+      {progress && (
+        <progress
+          aria-label="Connected sessions toward target"
+          value={Math.min(progress.current, progress.target)}
+          max={progress.target}
+        />
+      )}
     </div>
   );
 }
@@ -548,7 +483,7 @@ function TrialForm({
   }
   return (
     <div className="panel trial-panel" id="trial">
-      <div className="trial-icon">🥚</div>
+      <img className="trial-icon" src="/assets/emotes/hype.png" alt="" />
       <div>
         <span className="eyebrow">
           {used ? "YOUR NEXT CHAPTER" : "YOUR FIRST MONSTER"}
@@ -580,6 +515,7 @@ function TrialForm({
               required
             />
           </div>
+          <ChannelPreview channel={channel} />
           <button className="button primary" disabled={busy}>
             {busy ? "Activating…" : "Activate free trial"}
             <ArrowRight size={16} />
@@ -620,11 +556,7 @@ function ActivityList({
       <div className="panel-title">
         <div>
           <h3>{compact ? "Recent activity" : "Engine events"}</h3>
-          <p>
-            {compact
-              ? "The latest from your control room."
-              : "The latest 50 events for your account."}
-          </p>
+          {!compact && <p>The latest 50 events for your account.</p>}
         </div>
         {compact ? (
           <Link to="/dashboard/activity" className="text-link">
@@ -827,6 +759,7 @@ function Billing({
               onChange={(e) => setChannel(e.target.value)}
             />
           </label>
+          <ChannelPreview channel={channel} />
           <label>
             Duration
             <select
@@ -1089,4 +1022,22 @@ function SettingsPage({
       </div>
     </>
   );
+}
+
+function ChannelSearch() {
+  const [query, setQuery] = useState("");
+  const [shown, setShown] = useState(false);
+  return <div className="kick-search" onBlur={e=>{
+    if (!e.currentTarget.contains(e.relatedTarget)) setShown(false);
+  }} onKeyDown={e=>{if(e.key==="Escape") setShown(false)}}>
+    <Search size={16}/>
+    <input type="search" aria-label="Search Kick by channel name" placeholder="Find a Kick channel"
+      maxLength={25} value={query} onFocus={()=>setShown(true)}
+      onChange={e=>{setQuery(e.target.value); setShown(true)}}/>
+    {shown && query.trim() && <div className="kick-result" tabIndex={-1}>
+      {/^[a-z0-9_][a-z0-9_-]{1,24}$/i.test(query.trim())
+        ? <ChannelPreview key={query.trim()} channel={query} lookup/>
+        : <small>Enter the channel name without the URL.</small>}
+    </div>}
+  </div>;
 }

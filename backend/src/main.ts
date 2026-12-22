@@ -48,6 +48,8 @@ async function main() {
     rateLimit({
       windowMs: 15 * 60000,
       limit: 30,
+      // Only credential attempts count; GET /auth/me runs on every page load.
+      skip: (req) => req.method === "GET",
       standardHeaders: "draft-8",
       legacyHeaders: false,
       message: {

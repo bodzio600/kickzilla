@@ -1,4 +1,5 @@
-import { FormEvent, useState } from "react";
+import { ChannelPreview } from "./ChannelPreview";
+import { FormEvent, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowUpRight,
@@ -123,7 +124,7 @@ export const statusLabel = (s: string) =>
   ({
     paused: "Paused",
     running: "Connected",
-    ramping: "Viewers joining",
+    ramping: "Connections joining",
     starting: "Starting",
     waiting_for_live: "Waiting for live",
     lookup_error: "Channel lookup error",
@@ -154,169 +155,104 @@ export function StatusBadge({ status }: { status: string }) {
     </span>
   );
 }
-export function ViewerChart({ samples }: { samples: Sample[] }) {
-  // Dual axis: the left scale is the worker's own connections (tens), the
-  // right scale is the channel's real viewer count from the Kick API
-  // (thousands). Two magnitudes this far apart can't share one axis without
-  // flattening the connection line, so each series is drawn against its own.
-  const connectionsPeak = Math.max(
-    10,
-    ...samples.map((s) => s.active_viewers || 0),
-  );
-  const viewersPeak = Math.max(
-    1,
-    ...samples.map((s) => s.observed_viewers || 0),
-  );
-  const left = 34,
-    right = 662,
-    top = 35,
-    bottom = 180;
-  const x = (i: number) =>
-    left + (i * (right - left)) / Math.max(1, samples.length - 1);
-  const y = (value: number, max: number) =>
-    bottom - (Math.min(Math.max(value, 0), max) / max) * (bottom - top);
-  // Nulls are skipped, not drawn as 0 — otherwise the line dives to the
-  // baseline between samples that simply had no reading.
-  const line = (values: (number | null)[], max: number) =>
-    values
-      .map((v, i) => (v == null ? null : `${x(i)},${y(v, max)}`))
-      .filter((p): p is string => p !== null)
-      .join(" ");
-  const connectionsLine = line(
-    samples.map((s) => s.active_viewers || 0),
-    connectionsPeak,
-  );
-  const viewersLine = line(
-    samples.map((s) => s.observed_viewers),
-    viewersPeak,
-  );
-  // Session summary: how many viewers we added (worker connections), how many
-  // the channel had organically (Kick total minus ours) and the Kick total.
-  const added = samples.map((s) => s.active_viewers || 0);
-  const total = samples.map((s) => s.observed_viewers);
-  const organic = samples.map((s) =>
-    s.observed_viewers == null
-      ? null
-      : Math.max(0, s.observed_viewers - (s.active_viewers || 0)),
-  );
-  const peak = (values: (number | null)[]) =>
-    Math.max(0, ...values.filter((v): v is number => v != null));
-  const avg = (values: (number | null)[]) => {
-    const seen = values.filter((v): v is number => v != null);
-    return seen.length
-      ? Math.round(seen.reduce((a, b) => a + b, 0) / seen.length)
-      : 0;
-  };
-  const summary = [
-    { label: "Added (ours)", values: added, tone: "added" },
-    { label: "Organic (Kick)", values: organic, tone: "organic" },
-    { label: "Total on Kick", values: total, tone: "total" },
-  ];
+// Leave intervals with missing readings open and space samples by their timestamps.
+function chartPath(values: (number | null)[], times: number[], max: number) {
+  const start = times[0];
+  const duration = times[times.length - 1] - start;
+  let path = "";
+  let previous: number | undefined;
+  values.forEach((value, i) => {
+    if (value == null) {
+      previous = undefined;
+      return;
+    }
+    const x = duration ? ((times[i] - start) / duration) * 1000 : 500;
+    const y = 100 - (value / max) * 100;
+    const point = `${x.toFixed(2)} ${y.toFixed(2)}`;
+    // The worker writes a sample every 15 seconds. Leave longer outages visible.
+    if (previous === undefined || times[i] - previous > 45_000) {
+      path += `M ${point} h 0.001 M ${point} `;
+    } else {
+      path += `L ${point} `;
+    }
+    previous = times[i];
+  });
+  return path;
+}
+
+function ViewerSeries({
+  label,
+  tone,
+  values,
+  times,
+}: {
+  label: string;
+  tone: "observed" | "sessions";
+  values: (number | null)[];
+  times: number[];
+}) {
+  const titleId = useId();
+  const readings = values.filter((value): value is number => value != null);
+  const peak = Math.max(0, ...readings);
+  const unit = 10 ** Math.floor(Math.log10(Math.max(peak, 1)));
+  const max = ([1, 2, 5, 10].find((step) => step * unit >= peak) ?? 10) * unit;
+  const avg = Math.round(readings.reduce((sum, value) => sum + value, 0) / readings.length);
   return (
-    <div className="chart">
-      <div className="chart-legend">
-        <span>
-          <i />
-          Worker connections
-        </span>
-        <span className="observed">
-          <i />
-          Real viewers (Kick API)
-        </span>
-      </div>
-      {samples.length < 2 ? (
-        <div className="chart-empty">
-          <Eye size={28} />
-          <b>Your stream, in numbers.</b>
-          <span>Start the viewer engine to collect real connection data.</span>
+    <figure className={`chart-series ${tone}`} aria-labelledby={titleId}>
+      <figcaption className="chart-series-heading">
+        <h3 id={titleId}><i aria-hidden="true" />{label}</h3>
+        {readings.length > 0 && (
+          <span>Peak <b>{peak.toLocaleString()}</b> <span aria-hidden="true">·</span> Avg <b>{avg.toLocaleString()}</b></span>
+        )}
+      </figcaption>
+      {readings.length > 0 ? (
+        <div className="chart-plot">
+          <div className="chart-axis" aria-hidden="true"><span>{max.toLocaleString()}</span><span>0</span></div>
+          <svg
+            viewBox="0 0 1000 100"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label={`${label} over time, scale from zero to ${max.toLocaleString()}`}
+          >
+            <path
+              d={chartPath(values, times, max)}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
         </div>
       ) : (
-        <>
-          <div className="chart-summary">
-            {summary.map(({ label, values, tone }) => (
-              <div key={label} className={`chart-stat ${tone}`}>
-                <span>{label}</span>
-                <strong>{peak(values)}</strong>
-                <small>peak · {avg(values)} avg</small>
-              </div>
-            ))}
-          </div>
-          <svg
-            viewBox="0 0 720 210"
-            role="img"
-            aria-label="Worker connections and real channel viewers over time"
-          >
-            <defs>
-              <linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor="#53fc18" stopOpacity=".25" />
-                <stop offset="1" stopColor="#53fc18" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            {[0, 1, 2, 3].map((n) => (
-              <g key={n}>
-                <line
-                  x1={left}
-                  x2={right}
-                  y1={top + n * 48}
-                  y2={top + n * 48}
-                  stroke="#263027"
-                  strokeDasharray="3 5"
-                />
-                <text
-                  x={left - 6}
-                  y={39 + n * 48}
-                  textAnchor="end"
-                  fill="#9df17b"
-                  fontSize="11"
-                >
-                  {Math.round(connectionsPeak * (1 - n / 3))}
-                </text>
-                <text
-                  x={right + 8}
-                  y={39 + n * 48}
-                  fill="#8c9fa7"
-                  fontSize="11"
-                >
-                  {Math.round(viewersPeak * (1 - n / 3))}
-                </text>
-              </g>
-            ))}
-            <polygon
-              points={`${left},${bottom} ${connectionsLine} ${right},${bottom}`}
-              fill="url(#chartFill)"
-            />
-            <polyline
-              points={connectionsLine}
-              fill="none"
-              stroke="#53fc18"
-              strokeWidth="2.5"
-              strokeLinejoin="round"
-            />
-            {viewersLine && (
-              <polyline
-                points={viewersLine}
-                fill="none"
-                stroke="#8c9fa7"
-                strokeWidth="2"
-                strokeDasharray="5 5"
-              />
-            )}
-          </svg>
-          <div className="chart-times">
-            <span>
-              {new Date(samples[0].created_at).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </span>
-            <span>
-              {new Date(
-                samples[samples.length - 1].created_at,
-              ).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-            </span>
-          </div>
-        </>
+        <p className="chart-no-readings">No readings in this period</p>
       )}
+    </figure>
+  );
+}
+
+export function ViewerChart({ samples }: { samples: Sample[] }) {
+  if (samples.length === 0) {
+    return <p className="chart-no-readings">No history yet</p>;
+  }
+  const times = samples.map((sample) => Date.parse(sample.created_at));
+  const first = new Date(times[0]);
+  const last = new Date(times[times.length - 1]);
+  const acrossDays = first.toDateString() !== last.toDateString();
+  const format = new Intl.DateTimeFormat(undefined, {
+    ...(acrossDays ? { month: "short", day: "numeric" } : {}),
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return (
+    <div className="chart">
+      <ViewerSeries label="Connected sessions" tone="sessions" times={times} values={samples.map((sample) => sample.active_viewers)} />
+      <ViewerSeries label="Kick viewers" tone="observed" times={times} values={samples.map((sample) => sample.observed_viewers)} />
+      <div className="chart-times" aria-label="Sample times">
+        <time dateTime={first.toISOString()}>{format.format(first)}</time>
+        {times.length > 1 && <time dateTime={last.toISOString()}>{format.format(last)}</time>}
+      </div>
     </div>
   );
 }
@@ -370,14 +306,14 @@ export function ViewerControls({
     }
   }
   return (
-    <div className="panel control-panel">
+    <div className="panel control-panel" id="viewer-controls">
       <div className="panel-heading">
-        <div className="icon-box">
+        <div className="icon-box" aria-hidden="true">
           <Eye size={18} />
         </div>
         <div>
-          <h3>Atomic Viewers</h3>
-          <p>Your crowd. Your settings.</p>
+          <h2>Viewer settings</h2>
+          <p>{sub.active_viewers.toLocaleString()} connected · {sub.target_viewers.toLocaleString()} target</p>
         </div>
         <StatusBadge status={sub.status} />
       </div>
@@ -389,7 +325,7 @@ export function ViewerControls({
             <input
               aria-label="Kick channel"
               required
-              pattern="[a-zA-Z0-9_][a-zA-Z0-9_-]{1,24}"
+              pattern="[a-zA-Z0-9_][a-zA-Z0-9_\-]{1,24}"
               value={channel}
               onChange={(e) => {
                 setChannel(e.target.value);
@@ -399,6 +335,7 @@ export function ViewerControls({
             />
           </div>
         </label>
+        {channel.trim().toLowerCase() !== sub.channel && <ChannelPreview channel={channel} />}
         <div className="range-label">
           <label htmlFor="target">Target connections</label>
           <strong>
@@ -419,7 +356,7 @@ export function ViewerControls({
           disabled={expired}
         />
         <div className="range-ends">
-          <span>1 viewer</span>
+          <span>1 connection</span>
           <span>{sub.viewer_limit} max</span>
         </div>
         <div className="form-columns">
@@ -427,7 +364,10 @@ export function ViewerControls({
             Start delay
             <select
               value={delay}
-              onChange={(e) => setDelay(+e.target.value)}
+              onChange={(e) => {
+                setDelay(+e.target.value);
+                setSaved(false);
+              }}
               disabled={expired}
             >
               {[0, 30, 60, 120, 180, 360].map((n) => (
@@ -441,12 +381,21 @@ export function ViewerControls({
             Connection ramp
             <select
               value={ramp}
-              onChange={(e) => setRamp(+e.target.value)}
+              onChange={(e) => {
+                setRamp(+e.target.value);
+                setSaved(false);
+              }}
               disabled={expired}
             >
-              {[0, 60, 300, 600, 1200, 1800].map((n) => (
+              {[0, 15, 30, 60, 120, 300, 600, 1200, 1800].map((n) => (
                 <option key={n} value={n}>
-                  {n === 0 ? "Immediate" : n / 60 + " minutes"}
+                  {n === 0
+                    ? "Immediate"
+                    : n < 60
+                      ? n + " seconds"
+                      : n === 60
+                        ? "1 minute"
+                        : n / 60 + " minutes"}
                 </option>
               ))}
             </select>

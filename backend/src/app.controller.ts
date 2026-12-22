@@ -1,3 +1,4 @@
+import { kickChannel } from "./kick";
 import {
   BadRequestException,
   Body,
@@ -6,7 +7,7 @@ import {
   HttpCode,
   HttpException,
   NotFoundException,
-  Param,
+  Param, Query,
   Patch,
   Post,
   Req,
@@ -197,6 +198,10 @@ export class AppController {
     await issueSession(this.db, res, req.user.id);
     return { ok: true };
   }
+  @Get("kick/:slug") @UseGuards(SessionGuard)
+  preview(@Param("slug") slug: string, @Query("live") live?: string) {
+    return kickChannel(parse(channel, slug), live === "1");
+  }
   @Get("dashboard") @UseGuards(SessionGuard) async dashboard(
     @Req() req: AuthRequest,
   ) {
@@ -328,7 +333,7 @@ export class AppController {
   ) {
     const id = parse(z.uuid(), rawId);
     const r = await this.db.pool.query(
-      "SELECT v.active_viewers,v.observed_viewers,v.created_at FROM viewer_samples v JOIN subscriptions s ON s.id=v.subscription_id WHERE s.id=$1 AND s.user_id=$2 AND v.created_at>now()-interval '24 hours' ORDER BY v.created_at DESC LIMIT 240",
+      "SELECT v.active_viewers,v.observed_viewers,v.created_at FROM viewer_samples v JOIN subscriptions s ON s.id=v.subscription_id WHERE s.id=$1 AND s.user_id=$2 AND v.created_at>now()-interval '24 hours' ORDER BY v.created_at DESC LIMIT 720",
       [id, req.user.id],
     );
     return r.rows.reverse();

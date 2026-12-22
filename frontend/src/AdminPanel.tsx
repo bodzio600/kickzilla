@@ -8,7 +8,8 @@ type Settings = {
   provider_timeout_seconds: number;
   channel_check_seconds: number;
   fluctuation_percent: number;
-  ramp_ease_percent: number;
+  ramp_start_percent: number;
+  ramp_end_percent: number;
   updated_at: string;
 };
 type AdminSubscription = {
@@ -38,12 +39,21 @@ const sections = [
   ["subscriptions", "Subscriptions"],
   ["tickets", "Support tickets"],
 ] as const;
-const fields = [
+const advancedFields = [
   ["proxy_attempts", "Maximum proxy attempts per request", 1, 5],
   ["provider_timeout_seconds", "Provider timeout (seconds)", 3, 30],
   ["channel_check_seconds", "Channel check interval (seconds)", 5, 120],
+] as const;
+const numberFields = [
+  ...advancedFields,
   ["fluctuation_percent", "Natural fluctuation, % of target (0 = off)", 0, 20],
-  ["ramp_ease_percent", "Ramp smoothness (0 = linear, 100 = gentle)", 0, 100],
+] as const;
+// Curve shape only; how long arrival takes is each channel's "Connection ramp".
+const arrivalStyles = [
+  ["0,0", "Gentle: slow start, slow finish"],
+  ["50,50", "Steady: even pace"],
+  ["100,0", "Fast start: most viewers early"],
+  ["100,100", "Fast: quick bursts at start and end"],
 ] as const;
 const date = (value: string) => new Date(value).toLocaleString();
 
@@ -162,7 +172,12 @@ function WorkerSettings() {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const values = Object.fromEntries(fields.map(([key]) => [key, Number(form.get(key))]));
+    const [rampStart, rampEnd] = String(form.get("arrival")).split(",").map(Number);
+    const values = {
+      ...Object.fromEntries(numberFields.map(([key]) => [key, Number(form.get(key))])),
+      ramp_start_percent: rampStart,
+      ramp_end_percent: rampEnd,
+    };
     setBusy(true);
     setError("");
     setStatus("");
@@ -184,7 +199,20 @@ function WorkerSettings() {
       {settings ? (
         <form className="form-stack" onSubmit={save} key={settings.updated_at}>
           <div className="admin-settings-grid">
-            {fields.map(([key, label, min, max]) => (
+            <label>
+              Arrival style
+              <select name="arrival" disabled={busy}
+                defaultValue={`${settings.ramp_start_percent},${settings.ramp_end_percent}`}>
+                {arrivalStyles.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                {!arrivalStyles.some(([v]) => v === `${settings.ramp_start_percent},${settings.ramp_end_percent}`) && (
+                  <option value={`${settings.ramp_start_percent},${settings.ramp_end_percent}`}>
+                    Custom ({settings.ramp_start_percent} / {settings.ramp_end_percent})
+                  </option>
+                )}
+              </select>
+              <small className="muted">To make viewers arrive sooner, shorten the channel's Connection ramp in Viewer engine.</small>
+            </label>
+            {numberFields.slice(advancedFields.length).map(([key, label, min, max]) => (
               <label key={key}>
                 {label}
                 <input name={key} type="number" min={min} max={max}
@@ -192,6 +220,18 @@ function WorkerSettings() {
               </label>
             ))}
           </div>
+          <details>
+            <summary>Advanced connection settings</summary>
+            <div className="admin-settings-grid">
+              {advancedFields.map(([key, label, min, max]) => (
+                <label key={key}>
+                  {label}
+                  <input name={key} type="number" min={min} max={max}
+                    defaultValue={settings[key]} required disabled={busy} />
+                </label>
+              ))}
+            </div>
+          </details>
           <div className="admin-toolbar">
             <button className="button primary" disabled={busy}>Save worker settings</button>
             <small className="muted">Last saved {date(settings.updated_at)}</small>

@@ -28,7 +28,8 @@ struct WorkerSettings {
     provider_timeout: Duration,
     channel_check_interval: Duration,
     fluctuation_percent: i32,
-    ramp_ease: f64,
+    ramp_start: f64,
+    ramp_end: f64,
 }
 
 impl WorkerSettings {
@@ -36,7 +37,7 @@ impl WorkerSettings {
         let row = db
             .query_one(
                 "SELECT proxy_attempts, provider_timeout_seconds, channel_check_seconds,
-                        fluctuation_percent, ramp_ease_percent
+                        fluctuation_percent, ramp_start_percent, ramp_end_percent
                  FROM app_settings WHERE id='worker'",
                 &[],
             )
@@ -47,7 +48,8 @@ impl WorkerSettings {
             provider_timeout: Duration::from_secs(row.get::<_, i32>(1) as u64),
             channel_check_interval: Duration::from_secs(row.get::<_, i32>(2) as u64),
             fluctuation_percent: row.get::<_, i32>(3),
-            ramp_ease: row.get::<_, i32>(4) as f64 / 100.0,
+            ramp_start: row.get::<_, i32>(4) as f64 / 100.0,
+            ramp_end: row.get::<_, i32>(5) as f64 / 100.0,
         })
     }
 }
@@ -62,18 +64,31 @@ fn next_rand(state: &mut u64) -> u64 {
     x
 }
 
-/// Ramp shape from 0 to 1 as a function of progress `k`. ease=0 is a straight
-/// line; ease=1 is a smoothstep that starts and ends gently (the landing page
-/// curve). The result is 0 at k=0 and 1 at k=1 for every ease.
-fn ramp_curve(ease: f64, k: f64) -> f64 {
-    let ease = ease.clamp(0.0, 1.0);
+/// Ramp shape from 0 to 1 as a function of progress `k`, using a cubic Hermite
+/// so the slope at each end is independently controllable. `start` and `end`
+/// are 0..1: 0 is a gentle (flat) tangent, 1 the steepest. Both 0 gives the
+/// smoothstep the landing page draws; both 0.5 gives a straight line. The
+/// result is always 0 at k=0, 1 at k=1.
+fn ramp_curve(start: f64, end: f64, k: f64) -> f64 {
     let k = k.clamp(0.0, 1.0);
-    let smooth = k * k * k * (k * (k * 6.0 - 15.0) + 10.0);
-    (1.0 - ease) * k + ease * smooth
+    let m0 = start.clamp(0.0, 1.0) * 2.0;
+    let m1 = end.clamp(0.0, 1.0) * 2.0;
+    let k2 = k * k;
+    let k3 = k2 * k;
+    let h10 = k3 - 2.0 * k2 + k;
+    let h01 = -2.0 * k3 + 3.0 * k2;
+    let h11 = k3 - k2;
+    (h10 * m0 + h01 + h11 * m1).clamp(0.0, 1.0)
+}
+
+/// Connections to hold: the ramp level plus fluctuation measured against the
+/// target, so the crowd already wobbles at the very start of a ramp.
+fn desired_connections(level: f64, drift: f64, target: usize) -> usize {
+    (level + drift * target as f64).round().max(0.0) as usize
 }
 
 /// One random-walk step of the fluctuation, expressed as a fraction of the
-/// current level (so it scales with the target). The value never leaves
+/// target (see `desired_connections`). The value never leaves
 /// `[-amplitude, amplitude]`; amplitude 0 disables it. ponytail: xorshift PRNG
 /// keeps this dependency-free; steps land roughly every eight seconds.
 fn fluctuate(rng: &mut u64, drift: f64, amplitude: f64) -> f64 {
@@ -292,15 +307,20 @@ fn spawn_connection(
     settings: watch::Receiver<WorkerSettings>,
 ) {
     tasks.push(tokio::spawn(async move {
-        let mut retry = 5u64;
+        let mut retry = 3u64;
         loop {
             let request_settings = *settings.borrow();
+            let started = Instant::now();
             if let Err(e) = connection(channel_id, stream_id, runtime.clone(), request_settings).await
             {
                 *runtime.error.lock().await = Some(e.to_string());
             }
+            // A socket that held for a minute was healthy: reconnect fast again.
+            if started.elapsed() > Duration::from_secs(60) {
+                retry = 3;
+            }
             sleep(Duration::from_secs(retry)).await;
-            retry = (retry * 2).min(60);
+            retry = (retry * 2).min(20);
         }
     }));
 }
@@ -328,7 +348,8 @@ async fn run_job(
     let mut next_check = Instant::now();
     let mut start_at: Option<Instant> = None;
     let mut ramp_begin = Instant::now(); // when the ramp window opened
-    let mut drift = 0.0f64; // fluctuation as a fraction of the current level
+    let mut drift = 0.0f64; // fluctuation as a fraction of the target
+    let mut offline_checks = 0u32; // consecutive "not live" answers
     let mut rng = (0x2545F4914F6CDD1Du64 ^ identity.id.as_u128() as u64) | 1;
     let mut ticker = interval(Duration::from_secs(1));
     loop {
@@ -344,6 +365,11 @@ async fn run_job(
                             Ordering::Relaxed,
                         );
                         *runtime.live.lock().await = Some(stream_id.is_some());
+                        if stream_id.is_some() {
+                            offline_checks = 0;
+                        } else {
+                            offline_checks += 1;
+                        }
                         if let Some(stream_id) = stream_id {
                             if last_stream != Some(stream_id) {
                                 abort_all(&mut tasks);
@@ -362,7 +388,9 @@ async fn run_job(
                                 )
                                 .await;
                             }
-                        } else {
+                        } else if offline_checks >= 2 || current.is_none() {
+                            // One "offline" answer can be a provider glitch; only a
+                            // second one in a row ends the stream's connections.
                             abort_all(&mut tasks);
                             current = None;
                             last_stream = None;
@@ -373,14 +401,13 @@ async fn run_job(
                         }
                     }
                     Err(e) => {
-                        abort_all(&mut tasks);
-                        current = None;
-                        last_stream = None;
-                        start_at = None;
-                        drift = 0.0;
+                        // A failed lookup says nothing about the stream: keep the
+                        // running connections and the ramp, and just retry.
                         runtime.observed.store(-1, Ordering::Relaxed);
-                        *runtime.live.lock().await = None;
-                        *runtime.status.lock().await = "lookup_error".into();
+                        if current.is_none() {
+                            *runtime.live.lock().await = None;
+                            *runtime.status.lock().await = "lookup_error".into();
+                        }
                         *runtime.error.lock().await = Some(e.to_string());
                     }
                 }
@@ -410,10 +437,10 @@ async fn run_job(
                 } else {
                     (elapsed / ramp).min(1.0)
                 };
-                let curve = ramp_curve(worker.ramp_ease, k);
+                let curve = ramp_curve(worker.ramp_start, worker.ramp_end, k);
                 let level = curve * target as f64;
                 drift = fluctuate(&mut rng, drift, worker.fluctuation_percent as f64 / 100.0);
-                let desired = ((level * (1.0 + drift)).round() as i64).max(0) as usize;
+                let desired = desired_connections(level, drift, target);
                 while tasks.len() < desired {
                     spawn_connection(
                         &mut tasks,
@@ -541,22 +568,32 @@ mod tests {
     fn linear_ramp_is_a_straight_line() {
         for step in 0..=10 {
             let k = step as f64 / 10.0;
-            assert!((ramp_curve(0.0, k) - k).abs() < 1e-9);
+            assert!((ramp_curve(0.5, 0.5, k) - k).abs() < 1e-9);
         }
     }
 
     #[test]
     fn smoothstep_ramp_starts_and_ends_gently() {
-        assert_eq!(ramp_curve(1.0, 0.0), 0.0);
-        assert!((ramp_curve(1.0, 1.0) - 1.0).abs() < 1e-9);
+        assert_eq!(ramp_curve(0.0, 0.0, 0.0), 0.0);
+        assert!((ramp_curve(0.0, 0.0, 1.0) - 1.0).abs() < 1e-9);
         // At the quarter point a smoothstep is well behind a straight line.
-        assert!(ramp_curve(1.0, 0.25) < ramp_curve(0.0, 0.25));
+        assert!(ramp_curve(0.0, 0.0, 0.25) < 0.25);
         let mut previous = 0.0;
         for step in 0..=20 {
-            let value = ramp_curve(1.0, step as f64 / 20.0);
+            let value = ramp_curve(0.0, 0.0, step as f64 / 20.0);
             assert!(value >= previous, "ramp must be monotonic");
             previous = value;
         }
+    }
+
+    #[test]
+    fn ramp_speeds_shift_the_curve() {
+        // A fast start climbs ahead of the gentle default early on...
+        assert!(ramp_curve(1.0, 0.0, 0.25) > ramp_curve(0.0, 0.0, 0.25));
+        // ...while a fast end steepens the final approach into the target.
+        let slow = (ramp_curve(0.0, 0.0, 1.0) - ramp_curve(0.0, 0.0, 0.99)) / 0.01;
+        let fast = (ramp_curve(0.0, 1.0, 1.0) - ramp_curve(0.0, 1.0, 0.99)) / 0.01;
+        assert!(fast > slow, "fast end must steepen the approach ({fast} vs {slow})");
     }
 
     #[test]
@@ -574,6 +611,15 @@ mod tests {
             drift = next;
         }
         assert!(changed > 50, "fluctuation barely moved ({changed} steps)");
+    }
+
+    #[test]
+    fn fluctuation_shows_from_the_start_of_a_ramp() {
+        // 10% of a 25 target moves the crowd even while the ramp level is ~0.
+        assert!(desired_connections(0.0, 0.1, 25) > 0);
+        assert_eq!(desired_connections(0.0, -0.1, 25), 0);
+        assert_eq!(desired_connections(25.0, 0.0, 25), 25);
+        assert_eq!(desired_connections(25.0, 0.1, 25), 28);
     }
 
     #[test]
