@@ -25,7 +25,7 @@
   .nav-alert .alert-dot, .support-alert .alert-dot {animation: alert-pulse 1.6s ease-out infinite}
   @keyframes alert-pulse {
     from {box-shadow: 0 0 0 0 #ff6b4a99}
-    70%, to {box-shadow: 0 0 0 8px #ff6b4a00}
+    70%, to {box-shadow: 0 0 0 5px #ff6b4a00}
   }
 }
 

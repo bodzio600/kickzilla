@@ -1,3 +1,4 @@
+import { BetaBadge } from "./BetaBadge";
 import { Billing } from "./Billing";
 import { ActivityList } from "./ActivityList";
 import { ChannelChecker } from "./ChannelChecker";
@@ -56,6 +57,7 @@ export function Dashboard({
   const [data, setData] = useState<DashboardData>(),
     [error, setError] = useState(""),
     [mobile, setMobile] = useState(false);
+  const logoutDialog = useRef<HTMLDialogElement>(null);
   const location = useLocation();
   const tab = location.pathname.split("/")[2] || "overview";
   const refresh = useCallback(async () => {
@@ -117,6 +119,7 @@ export function Dashboard({
       <aside className={"sidebar " + (mobile ? "mobile-open" : "")}>
         <div className="sidebar-top">
           <Brand />
+          <BetaBadge />
           <button
             className="icon-button mobile-only"
             onClick={() => setMobile(false)}
@@ -169,25 +172,44 @@ export function Dashboard({
               Explore plans <ArrowUpRight size={15} />
             </Link>
           </div>
-          <Link to="/status" className="sidebar-health">
-            <span
-              className={"status-dot " + (data?.worker.online ? "online" : "")}
-            />{" "}
-            {data?.worker.online ? "Worker online" : "Worker offline"}{" "}
-            <ExternalLink size={12} />
-          </Link>
-          <button className="user-card" onClick={logout} title="Sign out">
-            <span className="initial">
-              {user.display_name.slice(0, 1).toUpperCase()}
-            </span>
-            <span>
-              <b>{data?.user.display_name || user.display_name}</b>
-              <small>{plan}</small>
-            </span>
-            <LogOut size={16} />
-          </button>
+          <div className="account-card">
+            <div className="user-card">
+              <span className="initial" aria-hidden="true">
+                {user.display_name.slice(0, 1).toUpperCase()}
+              </span>
+              <span>
+                <b>{data?.user.display_name || user.display_name}</b>
+                <small>{plan}</small>
+              </span>
+              <button onClick={() => logoutDialog.current?.showModal()} aria-label="Log out" title="Log out">
+                <LogOut size={16} />
+              </button>
+            </div>
+            <Link to="/status" className="sidebar-health">
+              <span className={"status-dot " + (data?.worker.online ? "online" : "")} />
+              {data?.worker.online ? "Worker online" : "Worker offline"}
+              <ExternalLink size={13} />
+            </Link>
+          </div>
         </div>
       </aside>
+      <dialog
+        ref={logoutDialog}
+        className="logout-dialog"
+        aria-labelledby="logout-title"
+        aria-describedby="logout-text"
+        onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+      >
+        <form method="dialog">
+          <span className="logout-icon"><LogOut size={20} /></span>
+          <h2 id="logout-title">Log out?</h2>
+          <p id="logout-text">You’ll need to sign in again to get back to your dashboard.</p>
+          <div>
+            <button className="button secondary">Cancel</button>
+            <button className="button logout-confirm" onClick={logout}>Log out</button>
+          </div>
+        </form>
+      </dialog>
       <nav className="dock" aria-label="Quick navigation">
         {navItems.slice(0,5).map(([to,label,Icon],i) =>
           <NavLink key={to} to={to} end={i===0} aria-label={label}><Icon size={19}/>{["Home","Viewers","Checker","Activity","Billing"][i]}</NavLink>)}

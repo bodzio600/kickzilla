@@ -54,7 +54,7 @@ const base = process.env.TEST_URL || "http://127.0.0.1:3100";
     await page.getByRole("switch").click();
     await page.getByRole("button",{name:/Preview stream/}).click();
     assert.match(await page.locator(".player iframe").getAttribute("src"),/^https:\/\/player.kick.com\/magnumlogan/);
-    await page.getByRole("button",{name:/Close preview/}).click();
+    await page.getByRole("button",{name:/Preview stream/}).click();
     for(const width of [1440,390,320]){
       await page.setViewportSize({width,height:900});
       await page.waitForTimeout(400);

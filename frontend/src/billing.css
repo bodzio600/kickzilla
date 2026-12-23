@@ -74,3 +74,48 @@
   .pay-product .pay-line {flex-wrap:wrap}
   .pay-page .button {white-space:normal}
 }
+
+.pay-page {container-type:inline-size}
+.pay-page .membership {
+  display:grid;gap:20px;
+  background:radial-gradient(ellipse at 100% 0%,#6bf83413,transparent 58%),#151916;
+  border:1px solid #354337;border-radius:20px;
+}
+.member-title,.member-info b,.offer h3,.offer p,.period,.member-icon {display:flex;align-items:center;gap:10px}
+.member-title {flex-wrap:wrap;gap:14px}
+.member-title h2 {margin-top:4px;font-size:24px;flex-wrap:wrap}
+.member-title .button {margin-left:auto}
+.member-icon {width:50px;height:50px;border-radius:15px;justify-content:center;color:var(--green);background:#243422}
+.member-info {display:grid;grid-template-columns:1fr 1fr 1.3fr;border-top:1px solid #ffffff14;padding-top:18px;gap:16px}
+.member-info b {font-weight:500;font-size:15px;margin-top:4px}
+.member-info svg,.offer p svg {color:#9ba99e;flex:none}
+.membership p {font-size:14px}
+.offers {display:grid;gap:14px;margin:6px 0}
+.offers>.pay-line {flex-wrap:wrap}
+.period {padding:4px;border:1px solid #323a33;background:#101411;border-radius:30px;gap:4px}
+.period button {border:none;border-radius:24px;padding:0 16px;height:36px;font-size:14px;background:none;color:#b5c2b9;cursor:pointer}
+.period button[aria-pressed=true] {background:#29352a;color:#ecffeb}
+.offer-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.pay-page .offer {display:grid;align-content:start;gap:12px;padding:clamp(16px,2cqw,26px)}
+.offer h3 {margin:0;font-size:18px;letter-spacing:-.03em;justify-content:space-between}
+.offer h3 svg {color:var(--green)}
+.offer.current-offer {border-color:#538346}
+.offer-price {font-size:14px;color:#bac4bc}
+.offer-price strong {color:#eff5f0;font-size:32px;letter-spacing:-.05em;font-weight:600}
+.offer p {font-size:14px}
+.offer .button {margin-top:8px;padding:0 8px;font-size:14px}
+@container(max-width:720px) {
+  .offer-grid,.pay-cart {grid-template-columns:1fr}
+  .period button {height:44px}
+  .member-info {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .member-info>div:last-child {grid-column:1/-1}
+  .member-title .button {width:100%}
+  .member-title h2 {font-size:20px}
+  .offer {grid-template-columns:1fr auto;align-items:center}
+  .offer .button,.offer p {grid-column:1/-1}
+  .offer-price strong {font-size:24px}
+}
+@container(max-width:350px) {
+  .member-icon {display:none}
+  .member-info,.offer {grid-template-columns:1fr}
+}

@@ -8,7 +8,7 @@ assert.equal(paymentConfig({APP_ENV:"production",PAYMENT_MODE:"dry_run"}).enable
 assert.equal(paymentConfig({APP_ENV:"development",PAYMENT_MODE:"stripe_live",STRIPE_SECRET_KEY:"sk_live_fixture"}).enabled,false);
 assert.equal(paymentConfig({APP_ENV:"production",PAYMENT_MODE:"stripe_live",STRIPE_SECRET_KEY:"sk_test_fixture"}).enabled,false);
 assert.equal(paymentConfig({APP_ENV:"production",PAYMENT_MODE:"stripe_live",STRIPE_SECRET_KEY:"sk_live_fixture"}).enabled,false);
-const cart={planId:"mega",channel:"cart_test",days:7};
+const cart={recurring:true,planId:"mega",channel:"cart_test",days:7};
 async function run(live) {
   Object.assign(process.env,{APP_ENV:live?"production":"development",COOKIE_SECURE:"true",
     PAYMENT_MODE:live?"stripe_live":"stripe_test",APP_URL:"https://example.test",
@@ -21,6 +21,11 @@ async function run(live) {
   let s,created=0;
   sessions.create=async (params,opts)=>{
     created++;
+    assert.equal(params.mode,"subscription");
+    assert.deepEqual(params.line_items[0].price_data.product_data,{
+      name:"Mega Kaiju",description:"Tier 2 marketing plan for Kick channels."
+    });
+    assert.deepEqual(params.line_items[0].price_data.recurring,{interval:"day",interval_count:created===1?7:30});
     assert.equal(opts.idempotencyKey,params.metadata.order);
     s={...params,id:"cs_"+randomUUID(),livemode:live,url:"https://checkout.stripe.com/",
       currency:"usd",amount_total:params.line_items[0].price_data.unit_amount,status:"open",payment_status:"unpaid"};
@@ -52,20 +57,54 @@ async function run(live) {
     await notify();
     assert.equal((await billing.list(req)).orders[0].status,"pending");
     s.status="complete";s.payment_status="paid";
-    s.payment_intent={id:"pi_"+randomUUID(),latest_charge:{disputed:false,amount_refunded:0}};
+    const now=Math.floor(Date.now()/1000), interval=86400*30;
+    s.subscription="sub_"+randomUUID();
+    const item={quantity:1,price:s.line_items[0].price_data,current_period_end:now+interval};
+    const sub={id:s.subscription,livemode:live,metadata:s.subscription_data.metadata,items:{data:[item]},
+      status:"active",cancel_at_period_end:false};
+    const invoice=start=>({id:"in_"+randomUUID(),amount_paid:2400,currency:"usd",livemode:live,
+      status:"paid",status_transitions:{paid_at:start},lines:{data:[{period:{start,end:start+interval}}]},
+      payments:{data:[{status:"paid",payment:{payment_intent:"pi_"+randomUUID()}}]}});
+    const invoices=[invoice(now)];
+    sub.latest_invoice=invoices[0];
+    billing.stripe.subscriptions.retrieve=async()=>sub;
+    billing.stripe.subscriptions.update=async(_,params)=>Object.assign(sub,params);
+    billing.stripe.invoices.list=async function*(){yield* invoices};
     await Promise.all([notify(),notify(),billing.update(req,s.metadata.order,"check")]);
-    assert.equal((await billing.list(req)).orders[0].status,live?"paid":"test_paid");
-    const subs=await db.query("SELECT desired_state FROM subscriptions WHERE user_id=$1",[id]);
-    assert.deepEqual(subs.rows,live?[{desired_state:"paused"}]:[]);
-    if(live)await assert.rejects(billing.checkout(req,cart));
-    s.payment_intent.latest_charge.amount_refunded=100;
-    await notify("charge.refunded",{payment_intent:s.payment_intent.id});
-    assert.equal((await billing.list(req)).orders[0].refunded_amount,100);
-    s.payment_intent.latest_charge.amount_refunded=2400;
-    await notify("charge.refunded",{payment_intent:s.payment_intent.id});
-    await notify();
-    assert.equal((await billing.list(req)).orders[0].status,"refunded");
-    assert.equal((await db.query("SELECT id FROM subscriptions WHERE user_id=$1 AND expires_at>now()",[id])).rowCount,0);
+    const history=()=>billing.list(req);
+    const expiry=async()=> (await db.query("SELECT expires_at FROM subscriptions WHERE user_id=$1",[id])).rows[0]?.expires_at.getTime();
+    assert.equal((await history()).orders[0].status,live?"paid":"test_paid");
+    assert.equal(await expiry(),live?(now+interval)*1000:undefined);
+    await assert.rejects(billing.checkout(req,cart));
+    await assert.rejects(billing.renewal({user:{id:randomUUID()}},s.metadata.order,"stop"));
+    await billing.renewal(req,s.metadata.order,"stop");
+    assert.equal((await history()).renewal.cancel_at_end,true);
+    await billing.renewal(req,s.metadata.order,"resume");
+    assert.equal((await history()).renewal.cancel_at_end,false);
+    const event={parent:{subscription_details:{subscription:s.subscription}}};
+    sub.status="past_due";
+    sub.latest_invoice={status:"open",attempt_count:3,next_payment_attempt:now+86400};
+    await notify("invoice.payment_failed",event);
+    assert.equal((await history()).renewal.attempts,3);
+    assert.equal(await expiry(),live?(now+interval)*1000:undefined);
+    invoices.unshift(invoice(now+interval));
+    item.current_period_end+=interval;
+    sub.latest_invoice=invoices[0];sub.status="active";
+    await Promise.all([notify("invoice.paid",event),notify("invoice.paid",event)]);
+    assert.equal(await expiry(),live?(now+2*interval)*1000:undefined);
+    assert.equal((await history()).orders.filter(o=>o.status.endsWith("paid")).length,2);
+    const intent=invoices[0].payments.data[0].payment.payment_intent;
+    const charge={livemode:live,currency:"usd",amount:2400,amount_refunded:100,disputed:false};
+    billing.stripe.paymentIntents.retrieve=async()=>({latest_charge:charge});
+    await notify("charge.refunded",{payment_intent:intent});
+    assert.equal((await history()).orders[0].refunded_amount,100);
+    charge.amount_refunded=2400;
+    await notify("charge.refunded",{payment_intent:intent});
+    await notify("charge.refunded",{payment_intent:intent});
+    assert.equal((await history()).orders[0].status,"refunded");
+    sub.status="canceled";
+    await notify("customer.subscription.deleted",sub);
+    assert.equal((await history()).renewal,undefined);
     console.log("PASS",live?"mock live":"mock test","checkout, session validation, signatures, replay, ownership, cancellation, refunds");
   } finally {await db.query("DELETE FROM users WHERE id=$1",[id]);}
 }

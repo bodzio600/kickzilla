@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Bell, Clock3, Radio, Server, Tv, Users, X } from "lucide-react";
+import { Bell, Clock3, Radio, Server, Users, X } from "lucide-react";
 import type { Subscription } from "./api";
 import { readProfile } from "./kickProfile";
 import { statusLabel } from "./components";
@@ -85,7 +85,6 @@ function ReadingTime({value}:{value?:string|number|null}) {
 }
 
 export function Monitor({sub,watch,online}:{sub:Subscription;watch:Watch;online:boolean}) {
-  const [preview,setPreview] = useState(false);
   const [,tick] = useState(0);
   const running = sub.desired_state==="running" && sub.status!=="expired";
   const start = running && sub.session_started_at && Number.isFinite(Date.parse(sub.session_started_at))
@@ -104,7 +103,6 @@ export function Monitor({sub,watch,online}:{sub:Subscription;watch:Watch;online:
   const connected = sub.active_viewers;
   const target = sub.target_viewers;
   const progress = target > 0 ? Math.min(100, Math.max(0, connected / target * 100)) : 0;
-  const stream = !data || stale ? "Unknown" : data.stream ? "Live" : "Offline";
 
   return <section className="panel monitor" aria-label="Session health">
     <header>
@@ -143,13 +141,5 @@ export function Monitor({sub,watch,online}:{sub:Subscription;watch:Watch;online:
         <small>Checks for live and offline changes every minute while this dashboard is open.</small>
       </span><i/>
     </button>
-    <button type="button" className="button secondary health-preview" aria-expanded={preview} onClick={()=>setPreview(!preview)}>
-      <Tv size={16}/>{preview?"Close preview":"Preview stream"}
-      <span className={stream==="Live"?"ok":""}>{stream}</span>
-    </button>
-    {preview && <div className="player">
-      <iframe title="Kick stream preview" allowFullScreen src={"https://player.kick.com/"+encodeURIComponent(sub.channel)+"?autoplay=false&muted=true"}/>
-      <a target="_blank" rel="noreferrer" href={"https://kick.com/"+sub.channel}>Open {sub.channel} on Kick <ArrowUpRight size={15}/></a>
-    </div>}
   </section>;
 }

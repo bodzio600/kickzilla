@@ -123,7 +123,11 @@ Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in the root .env, then run ./run
 
 Use the signing secret printed by that listener. For live operation configure a public HTTPS endpoint at /api/billing/webhook with its own signing secret and checkout.session.completed, checkout.session.expired and checkout.session.async_payment_succeeded. LAN addresses cannot receive Stripe webhooks directly.
 
-The cart holds one prepaid plan. A successful live payment replaces the trial and grants a paused plan. Test payments only create test history. No automatic renewals or automated refunds. Run the offline checkout test with docker compose exec -T backend node < tests/billing.cjs.
+New Stripe purchases renew automatically every 7 or 30 days. Existing one-time purchases stay prepaid. Test invoices never grant live access. Cancellation takes effect at the end of the paid period. Subscribe to invoice.paid, invoice.payment_failed, invoice.updated, customer.subscription.updated, customer.subscription.deleted, charge.refunded and charge.dispute.created/closed in addition to the Checkout events above.
+
+In Stripe Dashboard → Billing → Revenue recovery, configure automatic card retries in each environment. Suggested schedule for weekly plans is three retries within the week, then cancellation. The app reads attempt_count and next_payment_attempt and never launches competing payment attempts. A failed payment does not extend access.
+
+Run the offline checkout test with docker compose exec -T backend node < tests/billing.cjs.
 
 ### Kick channel cache
 

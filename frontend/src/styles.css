@@ -512,16 +512,17 @@ input[type="range"] {
 .sidebar-top {
   padding: 0 10px;
 }
+.sidebar .workspace, .account-card {
+  border: 1px solid #2a312c;
+  border-radius: 14px;
+  background: #171b18;
+}
 .sidebar .workspace, .sidebar .user-card {
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   padding: 12px;
-  border: 1px solid #2a312c;
-  border-radius: 14px;
-  background: #171b18;
-  text-align: left;
 }
 .sidebar .workspace {
   margin-top: clamp(14px, 2.5vh, 28px);
@@ -581,7 +582,7 @@ input[type="range"] {
   color: #87988c;
   flex: none;
 }
-.sidebar nav a:hover, .sidebar .user-card:hover {
+.sidebar nav a:hover {
   background: #1b221d;
   color: white;
 }
@@ -621,6 +622,8 @@ input[type="range"] {
 .sidebar-bottom {
   margin-top: auto;
   padding-top: 20px;
+  display: grid;
+  gap: 10px;
 }
 .upgrade-card {
   display: grid;
@@ -661,21 +664,102 @@ input[type="range"] {
 .upgrade-card a:hover {
   background: #39572c;
 }
+.account-card {
+  overflow: hidden;
+}
 .sidebar-health {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
-  justify-content: center;
+  padding: 0 12px;
+  border-top: 1px solid #2a312c;
   font-size: 12px;
   color: #a3b2a7;
-  min-height: 46px;
+  min-height: 44px;
 }
+.sidebar-health:hover {
+  background: #1b221d;
+  color: white;
+}
+.dashboard-shell .account-card :focus-visible {
+  outline-offset: -2px;
+}
+/* Dot sits under the avatar's centre, icon under the log-out button's. */
 .sidebar-health .status-dot {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
+  margin: 0 12px;
 }
-.user-card svg {
+.sidebar-health svg {
+  margin: 0 11px 0 auto;
+}
+.user-card button {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
   color: #9dac9f;
+}
+.user-card button:hover {
+  background: #3b1d15;
+  color: #ffc1a8;
+}
+.logout-dialog {
+  width: min(380px, calc(100vw - 32px));
+  margin: auto;
+  padding: 0;
+  border: 1px solid #2a312c;
+  border-radius: 20px;
+  background: #141815;
+  color: #eef4ef;
+  box-shadow: 0 24px 70px #000a;
+}
+.logout-dialog::backdrop {
+  background: #050806b3;
+  backdrop-filter: blur(4px);
+}
+.logout-dialog form {
+  padding: 24px;
+}
+.logout-icon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #3b1d15;
+  color: #ffc1a8;
+}
+.logout-dialog h2 {
+  margin: 18px 0 6px;
+  font-size: 20px;
+  letter-spacing: -.02em;
+}
+.logout-dialog p {
+  margin: 0 0 24px;
+  color: #a3afa5;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.logout-dialog form > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.logout-dialog .button {
+  min-height: 44px;
+  justify-content: center;
+}
+.logout-dialog .logout-confirm {
+  background: #ff6b4a;
+  color: #1d0701;
+}
+.logout-dialog .logout-confirm:hover {
+  background: #ff8265;
 }
 @media (max-height: 840px) {
   .sidebar .workspace { margin-top: 14px; }
@@ -2095,7 +2179,8 @@ input[type="range"] {
   .channel-edit>.button {width:100%;min-height:40px}
   .channel-tabs {display:grid;grid-template-columns:1.2fr 1fr;gap:6px;padding:10px}
   .channel-tabs button {padding:0 4px;gap:5px;font-size:13px}
-  .channel-tabs small {grid-column:1/-1;margin:0;text-align:center}
+  .channel-tabs button:nth-of-type(3),.channel-tabs small {grid-column:1/-1}
+  .channel-tabs small {margin:0;text-align:center}
   .channel-about,.channel-facts dl {padding:14px}
   .channel-edit.editing {width:100%}
   .channel-edit form {display:grid;grid-template-columns:1fr 1fr;width:100%;border-radius:14px;padding:8px}
@@ -2212,12 +2297,12 @@ input[type="range"] {
 }
 .monitor header {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .monitor h2 {margin:0;font-size:19px;font-weight:600;letter-spacing:-.035em}
-.health-state,.health-readings dd,.health-preview span {
+.health-state,.health-readings dd {
   display:inline-flex;align-items:center;gap:7px;
   color:#bec8c0;font-size:13px;font-weight:500;
 }
 .health-state {padding:5px 11px;background:#ffffff0b;border-radius:999px}
-.health-state:before,.health-readings dd:before,.health-preview span:before {
+.health-state:before,.health-readings dd:before {
   content:"";width:6px;height:6px;border-radius:50%;background:currentColor;
 }
 .monitor .ok {color:#98eb78}
@@ -2261,10 +2346,9 @@ input[type="range"] {
 .watch-switch i:before {content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
 .watch-switch[aria-checked=true] i {background:var(--green)}
 .watch-switch[aria-checked=true] i:before {transform:translateX(18px);background:#102711}
-.monitor .health-preview {width:100%;justify-content:flex-start;padding-inline:16px}
-.health-preview span {margin-left:auto}
+.player {max-width:960px;margin:auto;padding:4px var(--gutter) 10px}
 .player a {display:inline-flex;align-items:center;gap:5px;min-height:44px}
-.player iframe {display:block;aspect-ratio:16/9;width:100%;border:0;border-radius:14px;margin-top:16px}
+.player iframe {display:block;aspect-ratio:16/9;width:100%;border:0;border-radius:14px}
 @media (prefers-reduced-motion:no-preference) {
   .watch-switch i:before {transition:transform .18s ease}
   .health-progress i {transition:width .35s ease}
@@ -2276,7 +2360,6 @@ input[type="range"] {
   .health-count strong {font-size:20px}
   .session-time strong {font-size:20px}
   .session-time {max-width:130px}
-  .monitor .health-preview {padding-inline:12px;gap:7px;font-size:13px}
 }
 @container (max-width:285px) {
   .monitor h2 {font-size:17px}

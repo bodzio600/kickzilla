@@ -1,0 +1,54 @@
+.sidebar .sidebar-top {
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  gap:9px;
+  padding-inline:5px;
+  container-type:inline-size;
+}
+.sidebar-top .brand {font-size:clamp(18px,10.4cqw,23px);gap:8px}
+.sidebar-top .brand-mark {flex:none}
+.sidebar-top .mobile-only {margin-left:auto}
+.beta-badge button {
+  display:grid;
+  place-items:center;
+  background:none;
+  padding:0;
+  border:none;
+  min-height:36px;
+  cursor:help;
+  border-radius:7px;
+}
+.beta-badge button span {
+  padding:5px 7px;
+  font-size:11px;
+  line-height:1;
+  font-weight:750;
+  letter-spacing:.09em;
+  color:#b6ff92;
+  border:1px solid #456534;
+  background:linear-gradient(145deg,#24391c,#162310);
+  border-radius:7px;
+}
+.beta-badge button:is(:hover,:focus-visible) span {color:#dcffc9;border-color:#80ce52}
+#beta-info {
+  position:absolute;
+  z-index:5;
+  top:100%;
+  inset-inline:3px;
+  padding:12px 14px;
+  border:1px solid #405140;
+  border-radius:12px;
+  color:#e7efe6;
+  background:#1b221c;
+  box-shadow:0 10px 24px #0006;
+  font-size:13px;
+  font-weight:500;
+  line-height:1.5;
+}
+@media(max-width:850px) {
+  .beta-badge button {min-height:44px;cursor:pointer}
+  .sidebar-top .brand {font-size:20px}
+  .sidebar .sidebar-top {gap:6px;padding:0}
+}

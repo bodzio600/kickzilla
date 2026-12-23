@@ -61,10 +61,18 @@ const profile = {
     await toggle.click();
     assert.equal(await toggle.getAttribute("aria-checked"),"true");
     await check("joining",[1440,1024,768,390,320]);
-    await panel.getByRole("button",{name:/Preview stream/}).click();
-    assert.match(await panel.locator("iframe").getAttribute("src"),/kick.com\/demo/);
-    await panel.getByRole("button",{name:/Close preview/}).click();
-    assert.equal(await panel.locator("iframe").count(),0);
+    const card=page.locator(".kick-profile");
+    const preview=card.getByRole("button",{name:"Preview stream"});
+    await preview.click();
+    assert.match(await card.locator("iframe").getAttribute("src"),/kick.com\/demo/);
+    for (const width of [1440,390,320]) {
+      await page.setViewportSize({width,height:950});
+      await page.waitForTimeout(300);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(output) await card.screenshot({path:output+"/preview-"+width+".png"});
+    }
+    await preview.click();
+    assert.equal(await card.locator("iframe").count(),0);
     await toggle.click();
     Object.assign(sub,{status:"paused",desired_state:"paused",session_started_at:null,runtime_at:null,active_viewers:0});
     profile.stream=null;

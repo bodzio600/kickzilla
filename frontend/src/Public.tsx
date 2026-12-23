@@ -70,7 +70,7 @@ export function Pricing({ plans, user }: { plans: Plan[]; user: User | null }) {
           }
         />
         <Notice>
-          One-time payment through Stripe when available. Chat bot and follow
+          Stripe subscriptions renew every 7 or 30 days until cancelled. Chat bot and follow
           bot are currently unavailable.
         </Notice>
         <div className="trial-band">
@@ -154,8 +154,7 @@ export function Terms() {
         <h2>Service availability</h2>
         <p>
           This installation provides viewer connection controls. Chat bot and
-          follow bot are unavailable. Plans are prepaid for 7 or 30 days with no
-          automatic renewal.
+          follow bot are unavailable. Plans renew every 7 or 30 days until you turn off automatic renewal in Plans &amp; billing.
         </p>
         <h2>Trial and usage</h2>
         <p>

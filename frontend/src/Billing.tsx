@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, CreditCard, FlaskConical, RefreshCw, ShoppingBag, Users } from "lucide-react";
+import { Layers, CalendarDays, ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, CreditCard, FlaskConical, RefreshCw, ShoppingBag, Users } from "lucide-react";
 import { api, type Plan, type Subscription } from "./api";
-import { Notice, PlanCards } from "./components";
+import { Notice } from "./components";
 import { ChannelPreview } from "./ChannelPreview";
 import { channelName } from "./checkerPath";
 import "./billing.css";
@@ -16,7 +16,9 @@ type Config = {
   enabled:boolean; mode:"dry_run"|"stripe_live"|"stripe_test"|"disabled";
   environment:string; live:boolean; stripe:boolean; webhook:boolean;
 };
-type HistoryData = Config & {orders:Order[]};
+type Renewal = Order & {renewal_status:string;period_end:string;cancel_at_end:boolean;
+  attempts:number;next_attempt:string|null;invoice_url:string|null};
+type HistoryData = Config & {orders:Order[];renewal?:Renewal};
 type SalesData = Config & {
   items:(Order & {email:string;session_id:string|null;payment_intent:string|null})[];
   stats:{total:number;paid:number;pending:number;revenue:string};hasMore:boolean;
@@ -42,12 +44,23 @@ export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
   const [error,setError]=useState("");
   const [channel,setChannel]=useState(params.get("channel")||sub?.channel||"");
   const orderId=params.get("order");
-  const selected=plans.find(p=>p.id===params.get("plan"));
+  const current=sub && Date.parse(sub.expires_at)>Date.now()?sub:undefined;
+  const paid=current?.plan_id!=="trial"?current:undefined;
+  const renewal=cart?.renewal;
+  const selected=!renewal && !paid ? plans.find(p=>p.id===params.get("plan")) : undefined;
+  async function manage(action:"stop"|"resume"|"refresh") {
+    if(!renewal) return;
+    setBusy(true);setError("");
+    try {setCart(await api<HistoryData>("/billing/renewal/"+renewal.id+"/"+action,"POST"))}
+    catch(e){setError((e as Error).message)}
+    finally{setBusy(false)}
+  }
+  const [period,setPeriod]=useState(30);
+  const choose=(plan:string)=>{setChannel(sub?.channel||"");setParams({plan,days:String(period)})};
   const days=params.get("days")==="7"?7:30;
-  const slug=channelName(channel);
+  const slug=channelName(paid?.channel||channel);
   const pending=cart?.orders.find(o=>o.status==="pending");
   const result=cart?.orders.find(o=>o.id===orderId);
-  const active=cart?.live && sub && sub.plan_id!=="trial" && Date.parse(sub.expires_at)>Date.now();
   const dry=cart?.mode==="dry_run";
   const planName=(id:string)=>plans.find(p=>p.id===id)?.name || id;
   const reset=()=>{setParams({});setError("")};
@@ -71,7 +84,7 @@ export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
   async function pay(planId:string,days:number,channel:string) {
     setError("");setBusy(true);
     try {
-      const response=await api<{url:string;id:string}>("/billing/checkout","POST",{planId,days,channel});
+      const response=await api<{url:string;id:string}>("/billing/checkout","POST",{planId,days,channel,recurring:true});
       if(dry) setParams({order:response.id});
       else window.location.assign(response.url);
     } catch(e) {
@@ -81,13 +94,50 @@ export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
   }
   const total=selected && (days===7?selected.weekly:selected.price)*100;
   return <div className="pay-page">
-    <div className="page-heading"><h1>{pending?"Review payment":result?"Order details":selected?"Your cart":"Choose a plan"}</h1>
+    <div className="page-heading"><h1>{pending?"Review payment":result?"Order details":selected?"Your cart":"Plans & billing"}</h1>
       {cart && <Mode config={cart}/>}</div>
     {error && <Notice error>{error}</Notice>}
     {!cart ? busy?<p role="status">Loading orders…</p>:<button className="button secondary" onClick={()=>load()}>Try again</button> : <>
+      {renewal && !result && <section className="panel membership">
+        <div className="member-title"><span className="member-icon"><Layers size={24}/></span>
+          <div><small>{cart.live?"Subscription":"Test subscription"}</small>
+          <h2>{planName(renewal.plan)} <span className={"pay-state "+(renewal.attempts?"pending":"")}>
+            {renewal.attempts?"Payment due":renewal.cancel_at_end?"Renewal off":renewal.renewal_status==="active"?"Active":renewal.renewal_status.replace("_"," ")}</span></h2></div>
+          <button className="button secondary" disabled={busy} onClick={()=>manage("refresh")}><RefreshCw size={15}/>Refresh</button>
+        </div>
+        <div className="member-info">
+          <div><small>Kick channel</small><b>@{cart.live&&current?current.channel:renewal.channel}</b></div>
+          <div><small>Subscription price</small><b>{usd(renewal.amount)} every {renewal.days} days</b></div>
+          <div><small>{renewal.attempts?"Next retry":renewal.cancel_at_end?"Ends on":"Next payment"}</small>
+            <b>{renewal.attempts?renewal.next_attempt?date(renewal.next_attempt):"Not scheduled":date(renewal.period_end)}</b></div>
+        </div>
+        {renewal.attempts>0 && <p>Payment attempts: {renewal.attempts}. {renewal.next_attempt?"Stripe will retry automatically.":"Check the invoice to resolve the payment."} Access requires a paid invoice.</p>}
+        <div className="pay-actions">
+          {renewal.invoice_url && <a className="button primary" href={renewal.invoice_url}>Review invoice <ArrowUpRight size={16}/></a>}
+          <button className="button secondary" disabled={busy} onClick={()=>manage(renewal.cancel_at_end?"resume":"stop")}>
+            {renewal.cancel_at_end?"Resume auto-renewal":"Turn off auto-renewal"}</button>
+          <small>{renewal.attempts?"Turning off renewal does not cancel an outstanding invoice.":"You keep access until the end of the paid period."}</small>
+        </div>
+      </section>}
+      {!pending && !result && !selected && (!renewal || (!cart.live && sub)) && <section className="panel membership">
+        <div className="member-title">
+          <span className="member-icon"><Layers size={24}/></span>
+          <div><small>{current?"Current plan":sub?"Previous plan":"Your membership"}</small>
+          <h2>{sub?(sub.plan_id==="trial"?"Free trial":planName(sub.plan_id)):"No plan yet"}
+          {sub && <span className={"pay-state "+(current?"":"cancelled")}>{current?"Active":"Expired"}</span>}</h2></div>
+          {!renewal && !paid && sub && sub.plan_id!=="trial" && plans.some(p=>p.id===sub.plan_id) &&
+            <button className="button primary" disabled={!cart.enabled} onClick={()=>choose(sub.plan_id)}>Buy again<ArrowRight size={16}/></button>}
+        </div>
+        {sub ? <div className="member-info">
+          <div><small>Kick channel</small><b>@{sub.channel}</b></div>
+          <div><small>Connection limit</small><b>{sub.viewer_limit.toLocaleString()}</b></div>
+          <div><small>{current?"Access until":"Expired on"}</small><b><CalendarDays size={15}/>{date(sub.expires_at)}</b></div>
+        </div> : <p>Choose a plan for one Kick channel. Subscriptions renew every 7 or 30 days.</p>}
+        {paid && <p>Your prepaid plan will not renew automatically. Subscribe when it expires.</p>}
+      </section>}
       {!cart.enabled && <Notice>Checkout is disabled. You can still compare plans.</Notice>}
       {cart.enabled && dry && <p className="pay-note">Local simulation. No real charges or plan activation.</p>}
-      {cart.enabled && cart.mode==="stripe_test" && cart.environment==="development" && <TestCard/>}
+      {(selected || pending) && cart.enabled && cart.mode==="stripe_test" && cart.environment==="development" && <TestCard/>}
       {pending ? <section className="panel pay-review">
         <h2>{params.has("cancel")?"Checkout interrupted":dry?"Simulate a payment":"Pending payment"}</h2>
         <p>{planName(pending.plan)} · @{pending.channel} · {pending.days} days</p>
@@ -108,19 +158,17 @@ export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
         <p>{planName(result.plan)} · @{result.channel} · {result.days} days · {usd(result.amount)}</p>
         <small>Order {result.id}</small>
         <div className="pay-actions">
+          {result.status==="paid" && <button className="button secondary" onClick={reset}>Manage billing</button>}
           {result.status==="paid" ? <Link className="button primary" to="/dashboard/viewers">Open Viewer engine <ArrowRight size={16}/></Link>
             : <button className="button primary" onClick={reset}>Back to plans</button>}
         </div>
-      </section> : active ? <section className="panel pay-review"><h2>{planName(sub.plan_id)} is active</h2>
-        <p>Your plan ends on {date(sub.expires_at)}. You can buy another plan after it ends.</p>
-        <Link className="button secondary" to="/dashboard/viewers">Open Viewer engine</Link></section>
-      : selected ? <form className="pay-cart" onSubmit={e=>{e.preventDefault();void pay(selected.id,days,slug)}}>
+      </section>      : selected ? <form className="pay-cart" onSubmit={e=>{e.preventDefault();void pay(selected.id,days,slug)}}>
         <section className="panel pay-product">
           <div className="pay-line"><h2><ShoppingBag size={20}/>{selected.name}</h2>
-            <button type="button" className="pay-link" onClick={reset}>Change plan</button></div>
+            <button type="button" className="pay-link" onClick={reset}>{paid?"Back to plans":"Change plan"}</button></div>
           <p><Users size={15}/> {selected.viewers} connections · 1 channel</p>
-          <label>Kick channel<input required autoComplete="off" autoCapitalize="none" spellCheck={false}
-            value={channel} onChange={e=>setChannel(e.target.value)} placeholder="Username or kick.com link"/></label>
+          <label>Kick channel<input readOnly={!!paid} required autoComplete="off" autoCapitalize="none" spellCheck={false}
+            value={paid?.channel||channel} onChange={e=>setChannel(e.target.value)} placeholder="Username or kick.com link"/></label>
           {channel && !/^[a-z0-9_][a-z0-9_-]{1,24}$/.test(slug) ? <small>Use a channel name with 2 to 25 letters, numbers, underscores or hyphens.</small>
             : <ChannelPreview channel={slug} variant="hint"/>}
           <fieldset><legend>Duration</legend>
@@ -135,14 +183,32 @@ export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
           <h2>Order summary</h2>
           <div className="pay-line"><span>Plan</span><b>{selected.name}</b></div>
           <div className="pay-line"><span>Channel</span><b>{slug?"@"+slug:"Enter a channel"}</b></div>
-          <div className="pay-line"><span>Access</span><b>{days} days</b></div>
+          <div className="pay-line"><span>Renews</span><b>Every {days} days</b></div>
           <div className="pay-line pay-due"><span>Total today</span><strong className="pay-total">{usd(total!)}</strong></div>
-          <p>One payment. No automatic renewal.</p>
-          {cart.live && <p>Payment replaces any remaining trial. The engine stays paused until you start it.</p>}
+          <p>{dry?"Simulation only.":cart.live?"Automatic renewal.":"Test subscription. No real charges."} {usd(total!)} every {days} days until cancelled. Turn off renewal in Plans &amp; billing.</p>
+          {cart.live && <p>{paid?"Your channel settings and engine status stay the same.":(current?"This purchase ends your free trial. ":"")+"The engine starts paused."}</p>}
           <button className="button primary" disabled={!cart.enabled||busy||!/^[a-z0-9_][a-z0-9_-]{1,24}$/.test(slug)}>
             {busy?"Please wait…":dry?"Review test order":"Continue to Stripe"}<ArrowRight size={16}/></button>
         </section>
-      </form> : <PlanCards plans={plans} onChoose={plan=>setParams({plan})}/>}
+      </form> : !renewal && <section className="offers">
+        <div className="pay-line"><h2>{paid?"Compare plans":"Choose a plan"}</h2>
+          <div className="period" role="group" aria-label="Plan duration">{[7,30].map(n=>
+            <button key={n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>{n} days</button>)}</div>
+        </div>
+        <div className="offer-grid">{plans.map(p=>{
+          const same=paid?.plan_id===p.id;
+          const blocked=!!paid;
+          return <article className={"panel offer"+(same?" current-offer":"")} key={p.id}>
+            <h3>{p.name}{same && <Check size={18}/>}</h3>
+            <div className="offer-price"><strong>${period===7?p.weekly:p.price}</strong> / {period} days</div>
+            <p><Users size={16}/> {p.viewers} connections</p>
+            <button className={"button "+(same||(!paid&&p.id==="mega")?"primary":"secondary")}
+              disabled={blocked||!cart.enabled} onClick={()=>choose(p.id)}>
+              {blocked?"After expiry":"Choose "+p.name}{!blocked && <ArrowRight size={16}/>}</button>
+          </article>
+        })}</div>
+        <small>Prices in USD · Automatic renewal every {period} days · Cancel anytime</small>
+      </section>}
       {cart.orders.length>0 && <section className="panel pay-history"><h2>Order history</h2>
         {cart.orders.map(o=><button type="button" key={o.id} onClick={()=>setParams({order:o.id})} className="pay-row">
           <span><b>{planName(o.plan)} · {o.days} days</b><small>@{o.channel} · {date(o.created_at)}</small></span>

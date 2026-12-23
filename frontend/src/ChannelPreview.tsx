@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { checkerLink } from "./checkerPath";
 import { useState, useEffect, useRef, useId } from "react";
-import { ArrowUpRight, BadgeCheck, Check, ChevronDown, Clapperboard, Gamepad2, Layers, MessageSquare, Pencil, SlidersHorizontal, UserRound } from "lucide-react";
+import { ArrowUpRight, BadgeCheck, Check, ChevronDown, Clapperboard, Gamepad2, Layers, MessageSquare, Pencil, SlidersHorizontal, Tv, UserRound } from "lucide-react";
 import Hls from "hls.js";
 import { api } from "./api";
 
@@ -239,7 +239,7 @@ function ChannelDetails({data,error,slug}:{data:Profile;error:string;slug:string
   const updated = new Date(data.updated);
   const hasAbout = !!(data.bio || data.socials?.length);
   const id = useId();
-  const [open,setOpen] = useState<"details"|"clips"|null>(null);
+  const [open,setOpen] = useState<"details"|"clips"|"stream"|null>(null);
   const [clips,setClips] = useState<Clip[]>();
   const [clipError,setClipError] = useState("");
   const loading = useRef(false);
@@ -269,6 +269,12 @@ function ChannelDetails({data,error,slug}:{data:Profile;error:string;slug:string
       <button type="button" aria-expanded={open==="clips"} aria-controls={id+"-clips"} onClick={toggleClips}>
         <Clapperboard size={17} aria-hidden="true"/>
         Top clips
+        <ChevronDown size={16} aria-hidden="true"/>
+      </button>
+      <button type="button" aria-expanded={open==="stream"} aria-controls={id+"-stream"}
+        onClick={()=>setOpen(open==="stream" ? null : "stream")}>
+        <Tv size={17} aria-hidden="true"/>
+        Preview stream
         <ChevronDown size={16} aria-hidden="true"/>
       </button>
       <small className={error || data.stale ? "is-stale" : undefined} title={updated.toLocaleString()}>
@@ -314,6 +320,14 @@ function ChannelDetails({data,error,slug}:{data:Profile;error:string;slug:string
     <div className="channel-drawer" id={id+"-clips"} inert={open!=="clips"}>
       <div>
         <ClipsPanel clips={clips} error={clipError}/>
+      </div>
+    </div>
+    <div className="channel-drawer" id={id+"-stream"} inert={open!=="stream"}>
+      <div>
+        {open==="stream" && <div className="player">
+          <iframe title="Kick stream preview" allowFullScreen src={"https://player.kick.com/"+encodeURIComponent(slug)+"?autoplay=false&muted=true"}/>
+          <a target="_blank" rel="noreferrer" href={"https://kick.com/"+slug}>Open {slug} on Kick <ArrowUpRight size={15}/></a>
+        </div>}
       </div>
     </div>
   </div>;

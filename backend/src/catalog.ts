@@ -2,6 +2,7 @@ import { payments } from "./payment-config";
 export const plans = [
   {
     id: "egg",
+    tier: 1,
     name: "Egg",
     icon: "🥚",
     weekly: 3,
@@ -12,6 +13,7 @@ export const plans = [
   },
   {
     id: "mega",
+    tier: 2,
     name: "Mega Kaiju",
     icon: "🦖",
     weekly: 8,
@@ -22,6 +24,7 @@ export const plans = [
   },
   {
     id: "atomic",
+    tier: 3,
     name: "Atomic King",
     icon: "👑",
     weekly: 24,
