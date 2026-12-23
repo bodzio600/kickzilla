@@ -1,3 +1,4 @@
+import { GoogleSignIn, useGoogleConfig } from "./GoogleSignIn";
 import { FormEvent, ReactNode, useState } from "react";
 import { Link, Location, useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowUpRight, Eye, MailCheck, ShieldCheck } from "lucide-react";
@@ -7,6 +8,11 @@ import { Brand, Notice } from "./components";
 const nextKey = "kz_next";
 // Where to go after signing in: the page that asked for it, the chosen plan or the chosen channel.
 export function destination({ search, state }: Location) {
+  const params = new URLSearchParams(search);
+  if (params.has("google")) {
+    params.delete("google");
+    search = params.size ? "?" + params.toString() : "";
+  }
   if (state?.from) return state.from as string;
   return (new URLSearchParams(search).has("plan") ? "/dashboard/billing" : "/dashboard") + search;
 }
@@ -105,6 +111,7 @@ export function Auth({ mode, onLogin }: { mode: "login" | "register"; onLogin: (
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [sent, setSent] = useState(0);
+  const google = useGoogleConfig();
   const register = mode === "register";
   const { error, busy, run } = useSubmit(async () => {
     const result = await api<User | { confirmEmail: true }>("/auth/" + mode, "POST", {
@@ -140,6 +147,7 @@ export function Auth({ mode, onLogin }: { mode: "login" | "register"; onLogin: (
       title={register ? "Hatch your account." : "Back to the controls."}
       text={register ? "Your free viewer trial is a few clicks away." : "Sign in to your kickZILLA control room."}
     >
+      <GoogleSignIn config={google} next={destination(location)} />
       <form className="form-stack" onSubmit={run}>
         {register ? (
           <>

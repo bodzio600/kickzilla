@@ -110,6 +110,17 @@ async function sub() {
     assert.equal((await request("/admin/tickets/" + ticket.id)).messages.length, 3);
     await request("/admin/tickets/reply", "POST", { ids: [ticket.id], message: "Fixed.", close: true });
     assert.equal((await inbox("closed")).items.length, 2);
+    // Ticket limits: 10 open per account, 200 customer messages per conversation.
+    const draft = { subject: "Limit check", message: "Filling the open request limit." };
+    let open;
+    for (let i = 0; i < 10; i++) open = await request("/tickets", "POST", draft);
+    await request("/tickets", "POST", draft, 429);
+    await db.query(
+      "INSERT INTO ticket_messages(ticket_id,from_admin,message) SELECT $1,false,'x' FROM generate_series(1,199)",
+      [open.id],
+    );
+    await request(`/tickets/${open.id}/messages`, "POST", { message: "Number 200" });
+    await request(`/tickets/${open.id}/messages`, "POST", { message: "Number 201" }, 429);
     const s = await request("/subscriptions/trial", "POST", {
       channel: "mock_channel",
     });

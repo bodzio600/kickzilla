@@ -16,9 +16,9 @@ type Config = {
   enabled:boolean; mode:"dry_run"|"stripe_live"|"stripe_test"|"disabled";
   environment:string; live:boolean; stripe:boolean; webhook:boolean;
 };
-type Renewal = Order & {renewal_status:string;period_end:string;cancel_at_end:boolean;
+type Renewal = Order & {has_access:boolean;renewal_status:string;period_end:string;cancel_at_end:boolean;
   attempts:number;next_attempt:string|null;invoice_url:string|null};
-type HistoryData = Config & {orders:Order[];renewal?:Renewal};
+type HistoryData = Config & {adminTestAccess?:boolean;orders:Order[];renewal?:Renewal};
 type SalesData = Config & {
   items:(Order & {email:string;session_id:string|null;payment_intent:string|null})[];
   stats:{total:number;paid:number;pending:number;revenue:string};hasMore:boolean;
@@ -145,15 +145,17 @@ export function Billing({plans,sub,explore}:{plans:Plan[];sub?:Subscription;expl
         <div className="member-title"><span className="member-icon"><Layers size={24}/></span>
           <div><small>{cart.live?"Subscription":"Test subscription"}</small>
           <h2>{planName(renewal.plan)} <span className={"pay-state "+(renewal.attempts?"pending":"")}>
-            {renewal.attempts?"Payment due":renewal.cancel_at_end?"Renewal off":renewal.renewal_status==="active"?"Active":renewal.renewal_status.replace("_"," ")}</span></h2></div>
+            {renewal.attempts?"Payment due":renewal.cancel_at_end?"Renewal off":renewal.renewal_status==="active"?(renewal.has_access?"Active":cart.live?"Check access":"Test only"):renewal.renewal_status.replace("_"," ")}</span></h2></div>
           <button className="button secondary" disabled={busy} onClick={()=>manage("refresh")}><RefreshCw size={15}/>Refresh</button>
         </div>
         <div className="member-info">
-          <div><small>Kick channel</small><b>@{cart.live&&current?current.channel:renewal.channel}</b></div>
+          <div><small>Kick channel</small><b>@{renewal.has_access&&current?current.channel:renewal.channel}</b></div>
           <div><small>Subscription price</small><b>{usd(renewal.amount)} every {renewal.days} days</b></div>
           <div><small>{renewal.attempts?"Next retry":renewal.cancel_at_end?"Ends on":"Next payment"}</small>
             <b>{renewal.attempts?renewal.next_attempt?date(renewal.next_attempt):"Not scheduled":date(renewal.period_end)}</b></div>
         </div>
+        {renewal.has_access ? <Link className="pay-link" to="/dashboard/viewers">Open Viewer engine <ArrowRight size={15}/></Link>
+          : !cart.live && <p>This test payment has no Viewer engine access.{cart.adminTestAccess?" Refresh to check the latest invoice.":" Only administrators can run the engine with a test plan."}</p>}
         {renewal.attempts>0 && <p>Payment attempts: {renewal.attempts}. {renewal.next_attempt?"Stripe will retry automatically.":"Check the invoice to resolve the payment."} Access requires a paid invoice.</p>}
         <div className="pay-actions">
           {renewal.invoice_url && <a className="button primary" href={renewal.invoice_url}>Review invoice <ArrowUpRight size={16}/></a>}
@@ -162,7 +164,7 @@ export function Billing({plans,sub,explore}:{plans:Plan[];sub?:Subscription;expl
           <small>{renewal.attempts?"Turning off renewal does not cancel an outstanding invoice.":"You keep access until the end of the paid period."}</small>
         </div>
       </section>}
-      {!pending && !result && !selected && (!renewal || (!cart.live && current)) && <section className="panel membership">
+      {!pending && !result && !selected && (!renewal || (!renewal.has_access && current)) && <section className="panel membership">
         <div className="member-title">
           <span className="member-icon"><Layers size={24}/></span>
           <div><small>{current?"Current plan":sub?"Previous plan":"Your membership"}</small>
@@ -201,6 +203,7 @@ export function Billing({plans,sub,explore}:{plans:Plan[];sub?:Subscription;expl
         <p>{planName(result.plan)} · @{result.channel} · {result.days} days · {usd(result.amount)}</p>
         <small>Order {result.id}</small>
         <div className="pay-actions">
+          {renewal?.has_access && result.status==="test_paid" && <Link className="button secondary" to="/dashboard/viewers">Open Viewer engine</Link>}
           {result.status==="paid" && <button className="button secondary" onClick={reset}>Manage billing</button>}
           {result.status==="paid" ? <Link className="button primary" to="/dashboard/viewers">Open Viewer engine <ArrowRight size={16}/></Link>
             : <button className="button primary" onClick={reset}>Back to billing</button>}

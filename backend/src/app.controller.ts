@@ -1,3 +1,4 @@
+import { payments } from "./payment-config";
 import { checkChannel, kickChannel, kickClips, workerChannel } from "./kick";
 import {
   BadRequestException,
@@ -314,8 +315,8 @@ export class AppController {
   ) {
     const [subs, user, worker, events, support] = await Promise.all([
       this.db.pool.query(
-        "SELECT *, CASE WHEN runtime_at>now()-interval '15 seconds' THEN active_viewers ELSE 0 END AS active_viewers, CASE WHEN expires_at<=now() THEN 'expired' WHEN desired_state='paused' THEN 'paused' WHEN runtime_at IS NULL OR runtime_at<now()-interval '15 seconds' THEN 'worker_offline' ELSE status END AS status FROM subscriptions WHERE user_id=$1 ORDER BY created_at DESC",
-        [req.user.id],
+        "SELECT *, CASE WHEN runtime_at>now()-interval '15 seconds' THEN active_viewers ELSE 0 END AS active_viewers, CASE WHEN expires_at<=now() THEN 'expired' WHEN desired_state='paused' THEN 'paused' WHEN runtime_at IS NULL OR runtime_at<now()-interval '15 seconds' THEN 'worker_offline' ELSE status END AS status FROM subscriptions WHERE user_id=$1 AND (NOT test_access OR $2) ORDER BY (expires_at>now()) DESC, test_access, (plan_id!='trial') DESC, created_at DESC",
+        [req.user.id, payments.adminTestAccess && req.user.is_admin],
       ),
       this.db.pool.query(
         "SELECT trial_used,created_at FROM users WHERE id=$1",
@@ -360,6 +361,8 @@ export class AppController {
         throw new BadRequestException(
           "Your free trial has already been claimed.",
         );
+      if ((await c.query("SELECT 1 FROM subscriptions WHERE user_id=$1 AND expires_at>now()",[req.user.id])).rowCount)
+        throw new BadRequestException("You already have an active plan.");
       await c.query("UPDATE users SET trial_used=true WHERE id=$1", [
         req.user.id,
       ]);
@@ -414,12 +417,12 @@ export class AppController {
     try {
       await c.query("BEGIN");
       const r = await c.query(
-        "SELECT * FROM subscriptions WHERE id=$1 AND user_id=$2 FOR UPDATE",
-        [id, req.user.id],
+        "SELECT *,expires_at<=now() AS expired FROM subscriptions WHERE id=$1 AND user_id=$2 AND (NOT test_access OR $3) FOR UPDATE",
+        [id, req.user.id, payments.adminTestAccess && req.user.is_admin],
       );
       const s = r.rows[0];
       if (!s) throw new NotFoundException("Subscription not found.");
-      if (new Date(s.expires_at) < new Date())
+      if (s.expired)
         throw new BadRequestException("This subscription has expired.");
       if (b.targetViewers && b.targetViewers > s.viewer_limit)
         throw new BadRequestException(
@@ -519,12 +522,15 @@ export class AppController {
       }),
       body,
     );
-    return (
-      await this.db.pool.query(
-        "INSERT INTO tickets(id,user_id,subject,message) VALUES($1,$2,$3,$4) RETURNING *",
-        [randomUUID(), req.user.id, b.subject, b.message],
-      )
-    ).rows[0];
+    // ponytail: parallel requests can slip past the count; nginx rate limits cap that.
+    const saved = await this.db.pool.query(
+      `INSERT INTO tickets(id,user_id,subject,message) SELECT $1,$2,$3,$4
+       WHERE (SELECT count(*) FROM tickets WHERE user_id=$2 AND status='open')<10 RETURNING *`,
+      [randomUUID(), req.user.id, b.subject, b.message],
+    );
+    if (!saved.rowCount)
+      throw new HttpException("You already have 10 open requests. Reply in one of them instead.", 429);
+    return saved.rows[0];
   }
   @Get("tickets/:id") @UseGuards(SessionGuard) async ticketThread(
     @Req() req: AuthRequest,
@@ -546,6 +552,12 @@ export class AppController {
   ) {
     const id = parse(z.uuid(), rawId);
     const { message } = parse(z.strictObject({ message: ticketReply }), body);
+    const sent = await this.db.pool.query(
+      "SELECT count(*)::int AS n FROM ticket_messages WHERE ticket_id=$1 AND NOT from_admin",
+      [id],
+    );
+    if (sent.rows[0].n >= 200)
+      throw new HttpException("This conversation is full. Open a new request.", 429);
     const result = await this.db.pool.query(
       `WITH ticket AS (
         UPDATE tickets SET status='open', last_from_admin=false, updated_at=now()

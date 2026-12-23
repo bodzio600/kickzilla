@@ -1,3 +1,4 @@
+import { GoogleSignIn, useGoogleConfig } from "./GoogleSignIn";
 import { BetaBadge } from "./BetaBadge";
 import { Billing } from "./Billing";
 import { ActivityList } from "./ActivityList";
@@ -100,15 +101,16 @@ export function Dashboard({
       setError((e as Error).message);
     }
   }
-  const sub = data?.subscriptions[0];
+  const latest=data?.subscriptions[0];
+  const sub=data?.subscriptions.find(s=>s.status!=="expired" && Date.parse(s.expires_at)>Date.now());
   const watch = useChannelWatch(sub, tab === "viewers" || tab === "overview");
   const online = sub?.desired_state === "running" ? sub.observed_viewers : null;
   const viewers = online ?? (watch.error || watch.profile?.stale ? null : watch.profile?.stream?.viewers);
   if (tab==="overview" && location.hash==="#viewer-controls") return <Navigate to="/dashboard/viewers" replace/>;
   const plan =
-    sub?.plan_id === "trial"
+    !sub && latest ? "Plan expired" : sub?.plan_id === "trial"
       ? "Free trial"
-      : plans.find((p) => p.id === sub?.plan_id)?.name || "No plan yet";
+      : (plans.find((p) => p.id === sub?.plan_id)?.name || "No plan yet") + (sub?.test_access?" · Test":"");
   return (
     <div className="dashboard-shell">
       {tab === "viewers" && watch.profile?.banner && (
@@ -134,7 +136,7 @@ export function Dashboard({
           <img src="/assets/avatars/rex.png" alt="" />
           <div>
             <b>{data?.user.display_name || user.display_name}’s city</b>
-            <span>{data?.availability?.environment === "development" ? "Development" : data?.availability?.environment === "production" ? "Production" : "Personal workspace"}</span>
+            <span>{(data?.user??user).is_admin?"Admin":"User"} · {data?.availability?.environment === "development" ? "Development" : data?.availability?.environment === "production" ? "Production" : "Personal workspace"}</span>
           </div>
           <span className="workspace-dot" />
         </div>
@@ -328,6 +330,7 @@ export function Dashboard({
                   <div className="page-heading"><h1>Viewer engine</h1><Link to="/dashboard" className="button secondary">Overview</Link></div>
                   {sub ? (
                     <>
+                  {sub.test_access && <Notice>Admin test plan · {plan} · Up to {sub.viewer_limit} connections. Starting the engine uses real workers.</Notice>}
                   <ChannelCard slug={sub.channel} data={watch.profile} error={watch.error} subId={sub.id} refresh={refresh} />
                       <div className="dashboard-grid engine-layout">
                         <ViewerControls
@@ -339,15 +342,16 @@ export function Dashboard({
                       </div>
                     </>
                   ) : (
+                    <><div className="pay-actions">{latest && <p>Your previous plan has expired.</p>}<Link className="button secondary" to="/dashboard/billing">Check billing</Link></div>
                     <TrialForm
                       used={Boolean(data.user.trial_used)}
                       refresh={refresh}
-                    />
+                    /></>
                   )}
                 </>
               )}
               {tab === "activity" && <ActivityList events={data.events} />}
-              {(tab === "billing" || tab === "plans") && <Billing key={tab} explore={tab==="plans"} plans={plans} sub={sub} />}
+              {(tab === "billing" || tab === "plans") && <Billing key={tab} explore={tab==="plans"} plans={plans} sub={sub??latest} />}
               {tab === "support" && <Support />}
               {tab === "settings" && (
                 <SettingsPage
@@ -549,6 +553,7 @@ function SettingsPage({
   onUser: (u: User) => void;
   refresh: () => Promise<void>;
 }) {
+  const google = useGoogleConfig(true);
   const [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
@@ -617,8 +622,14 @@ function SettingsPage({
               Save profile
             </button>
           </form>
+          <GoogleSignIn config={google} />
         </div>
         <div className="panel">
+          {google?.password === false ? <>
+            <div className="panel-title"><h3>Sign-in method</h3></div>
+            <p>You sign in with Google. You can also set a password using a link sent to your email.</p>
+            <Link className="button secondary" to="/forgot-password">Set a password</Link>
+          </> : <>
           <div className="panel-title">
             <h3>Change password</h3>
           </div>
@@ -649,6 +660,7 @@ function SettingsPage({
               Update password
             </button>
           </form>
+          </>}
         </div>
       </div>
     </>

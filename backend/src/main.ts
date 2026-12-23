@@ -1,3 +1,5 @@
+import { Notifications } from "./notifications";
+import { GoogleController } from "./google";
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import { Module } from "@nestjs/common";
@@ -11,8 +13,8 @@ import { AdminGuard, SessionGuard } from "./auth";
 import { AppController } from "./app.controller";
 import { AdminController } from "./admin.controller";
 @Module({
-  controllers: [AppController, Billing, AdminController],
-  providers: [Database, SessionGuard, AdminGuard],
+  controllers: [GoogleController, AppController, Billing, AdminController],
+  providers: [Database, Notifications, SessionGuard, AdminGuard],
 })
 class AppModule {}
 async function main() {

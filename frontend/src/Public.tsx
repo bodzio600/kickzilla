@@ -166,10 +166,14 @@ export function Terms() {
         </p>
         <h2>Your data</h2>
         <p>
-          Account email, display name, a salted password hash, sessions, channel
+          Account email, display name, a salted password hash if set, sessions, channel
           configuration, connection metrics and support requests are stored in
           the local PostgreSQL database. The application uses an essential
-          HTTP-only session cookie and no third-party analytics. Runtime events
+          HTTP-only session cookie and no third-party analytics. If you choose
+          Google sign-in, we use a temporary cookie for up to ten minutes and
+          receive your Google account identifier, verified email and profile
+          name. We store the identifier to recognize your account on future
+          visits. Runtime events
           and metrics are retained for 30 days. Backups can retain older data
           until the operator removes them.
         </p>

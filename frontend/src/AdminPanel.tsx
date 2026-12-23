@@ -1,3 +1,4 @@
+import { NotificationSettings } from "./NotificationSettings";
 import { Sales } from "./Billing";
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -12,6 +13,7 @@ type Settings = {
   updated_at: string;
 };
 type AdminSubscription = {
+  test_access:boolean;
   id: string;
   email: string;
   channel: string;
@@ -37,6 +39,7 @@ const sections = [
   ["settings", "Worker settings"],
   ["proxies", "Proxies"],
   ["sales", "Payments"],
+  ["notifications", "Notifications"],
   ["users", "Users"],
   ["subscriptions", "Subscriptions"],
   ["tickets", "Support tickets"],
@@ -71,18 +74,21 @@ export function AdminPanel({ waiting }: { waiting: number }) {
         ))}
       </nav>
       {section === "sales" && <Sales />}
+      {section === "notifications" && <NotificationSettings />}
       {section === "settings" && <WorkerSettings />}
       {section === "proxies" && <ProxyList />}
       {section === "users" && (
-        <AdminList<User & { created_at: string }>
+        <AdminList<User & { created_at:string;plan_id:string|null;test_access:boolean;access_status:string }>
           key="users"
           resource="users"
-          headers={["Name", "Email", "Role", "Joined"]}
+          headers={["Name", "Email", "Role", "Plan", "Access", "Joined"]}
           row={(user) => (
             <>
               <td>{user.display_name}</td>
               <td>{user.email}</td>
               <td>{user.is_admin ? "Administrator" : "User"}</td>
+              <td>{user.plan_id || "None"}{user.test_access && " · Test"}</td>
+              <td>{user.access_status}</td>
               <td>{date(user.created_at)}</td>
             </>
           )}
@@ -92,12 +98,12 @@ export function AdminPanel({ waiting }: { waiting: number }) {
         <AdminList<AdminSubscription>
           key="subscriptions"
           resource="subscriptions"
-          headers={["Channel", "Account", "Plan", "Target", "Status", "Expires", "Action"]}
+          headers={["Channel", "Account", "Plan", "Target", "Engine", "Expires", "Action"]}
           row={(sub, update, busy) => (
             <>
               <td>{sub.channel}</td>
               <td>{sub.email}</td>
-              <td>{sub.plan_id}</td>
+              <td>{sub.plan_id}{sub.test_access && " · Test"}</td>
               <td>{sub.target_viewers}</td>
               <td><StatusBadge status={sub.status} /></td>
               <td>{date(sub.expires_at)}</td>

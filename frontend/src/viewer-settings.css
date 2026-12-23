@@ -7,15 +7,7 @@
   border-radius:20px;
   box-shadow:0 12px 32px #0002;
 }
-#viewer-controls .panel-heading {
-  padding-bottom:17px;
-  margin-bottom:18px;
-  border-bottom:1px solid #ffffff14;
-  flex-wrap:wrap;
-  gap:10px;
-}
-#viewer-controls h2, #viewer-controls summary {display:flex;align-items:center;gap:10px}
-#viewer-controls h2 svg {color:var(--green)}
+#viewer-controls summary {display:flex;align-items:center;gap:10px}
 #viewer-controls .form-stack {gap:16px}
 #viewer-controls label {color:#dae1dc;font-size:13px;font-weight:500;gap:8px;min-width:0}
 #viewer-controls .channel-input, #viewer-controls select, #viewer-controls input[type=number] {

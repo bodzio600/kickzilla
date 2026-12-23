@@ -47,15 +47,33 @@ const profile = {
     };
     await page.goto(base+"/dashboard/viewers");
     const settings = page.locator("#viewer-controls");
+    async function checkHeaders(label,tone){
+      const status=panel.locator(".engine-status");
+      await status.waitFor();
+      assert.equal(await settings.locator(".engine-status").count(),0);
+      assert.equal(await status.textContent(),label);
+      assert.equal(await status.getAttribute("data-tone"),tone);
+      assert.ok(await status.evaluate(el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth));
+      if(page.viewportSize().width>1020) {
+        const headers=await page.locator(".engine-header").evaluateAll(items=>items.map(el=>el.getBoundingClientRect().bottom));
+        assert.equal(headers[0],headers[1]);
+      }
+    }
     for (const width of [1440,1024,390,320]) {
       await page.setViewportSize({width,height:950});
       await settings.waitFor();
+      await checkHeaders("Connecting","blue");
       await settings.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
       assert.ok(await settings.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
       if(output) await settings.screenshot({path:output+"/settings-"+width+".png"});
     }
     await page.setViewportSize({width:1440,height:950});
     await panel.getByText("68%").waitFor();
+    if(output) {
+      await page.locator(".engine-layout").evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+      const {x,y,width}=await page.locator(".engine-layout").boundingBox();
+      await page.screenshot({path:output+"/headers.png",clip:{x,y,width,height:88}});
+    }
     assert.match(await panel.locator(".session-time strong").innerText(),/^01:15:/);
     const toggle=panel.getByRole("switch");
     await toggle.click();
@@ -78,6 +96,7 @@ const profile = {
     profile.stream=null;
     await page.reload();
     await panel.getByText("Inactive").waitFor();
+    await checkHeaders("Paused","amber");
     await check("paused",[1440,390,320]);
     worker.online=false;
     profile.stale=true;
@@ -85,6 +104,7 @@ const profile = {
     await page.reload();
     await panel.getByText("Cached").waitFor();
     await panel.getByText("Worker offline").waitFor();
+    await checkHeaders("Worker offline","red");
     await check("offline",[1440,320]);
     worker.online=true;
     profile.stale=false;
@@ -92,6 +112,7 @@ const profile = {
       active_viewers:100,runtime_at:new Date().toISOString()});
     await page.reload();
     await panel.getByText("100%").waitFor();
+    await checkHeaders("Connected","green");
     await check("connected",[1440,320]);
     assert.deepEqual(errors,[]);
     console.log("Session health checks passed");

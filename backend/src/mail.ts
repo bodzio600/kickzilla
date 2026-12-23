@@ -101,3 +101,12 @@ export async function sendLink(
     throw new ServiceUnavailableException("The email could not be sent. Try again in a few minutes.");
   }
 }
+
+export function adminMailReady() {
+  return !!transport;
+}
+
+export async function sendAdminMail(to:string, text:string) {
+  if (!transport) throw new Error("SMTP unavailable");
+  await transport.sendMail({ from:SMTP_FROM, to, subject:"kickZILLA · " + text, text });
+}

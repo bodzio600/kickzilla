@@ -8,42 +8,70 @@
 .overview-history .timeline .trace {min-height:clamp(184px,20cqw,260px)}
 .overview-history .timeline .series-key {gap:8%;flex-wrap:wrap;row-gap:8px}
 .overview-history .worker-map {
-  background:radial-gradient(ellipse at 50% 45%,#1d3524,transparent 58%),#131614;
+  background:#0b100d;
   display:flex;
   flex-direction:column;
-  gap:12px;
+  overflow:hidden;
+  padding-inline:0;
 }
-.worker-map header,.orbit-key {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.worker-map header,.orbit-key {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  padding-inline:clamp(16px,1.8cqw,24px);
+}
 .worker-map h2 {margin:0;font-size:18px;font-weight:600;letter-spacing:-.03em}
 .worker-map header span {border-radius:24px;padding:4px 10px;background:#282f2b;color:#cedad2;font-size:12px}
 .worker-map .is-live {color:#b4ff97;background:#253c21}
 .worker-map .is-live::before,.orbit-key span:first-child::before {
-  content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#83fa52;margin-right:6px;vertical-align:1px;
+  content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#a2ff55;margin-right:6px;vertical-align:1px;
+  box-shadow:0 0 9px #88ff4488;
 }
-.orbit {position:relative;display:grid;place-items:center;flex:1;min-height:228px}
-.orbit svg {position:absolute;width:100%;height:100%;max-height:332px}
-.orbit-on,.orbit-off {transition:fill .34s,r .34s}
-.orbit-on {fill:#86fb55;animation:orbit-arrive .65s ease-out}
-.orbit-off {fill:#405548}
-@keyframes orbit-arrive {
-  0% {transform:scale(1.1);fill:#deffcb}
-  55% {transform:scale(.97);fill:#beff96}
-  100% {transform:scale(1)}
+.orbit {display:grid;place-items:center;flex:1;margin:8px 0}
+.throne {
+  width:min(100%,420px);aspect-ratio:1;position:relative;container-type:inline-size;
+  background:center/cover url(/assets/dragon-throne.webp);
+  mask-image:radial-gradient(ellipse 61% 64%,black 68%,transparent 100%);
 }
-.orbit-total {position:relative;display:grid;text-align:center;gap:2px;color:#b9c9bf;font-size:12px;pointer-events:none}
-.orbit-total strong {font-variant-numeric:tabular-nums;font-size:30px;line-height:1.05;font-weight:600;letter-spacing:-.04em;color:#edfaee}
+.throne svg,.throne-fire {position:absolute;inset:0;width:100%;height:100%}
+.throne-fire {
+  background:radial-gradient(circle at 50% 31%,#ccff67,transparent 9%),
+    radial-gradient(ellipse at 9% 79%,#98ff32,transparent 18%),
+    radial-gradient(ellipse at 93% 36%,#95ff22,transparent 16%);
+  mix-blend-mode:screen;
+  animation:throne-glow 2.8s ease-in-out infinite alternate;
+}
+.throne-fire i {
+  position:absolute;width:3px;height:5px;border-radius:50%;background:#efffc0;
+  box-shadow:0 0 6px 2px #98ff25;
+  animation:throne-ember linear infinite;
+}
+@keyframes throne-glow {from{opacity:.42}to{opacity:.9}}
+@keyframes throne-ember {
+  0%,100% {opacity:0}
+  18%,60% {opacity:1}
+  48% {transform:translate(1.7cqw,-10cqw) rotate(25deg)}
+  100% {transform:translate(-1cqw,-24cqw) scale(.35)}
+}
+.worker-map:not([data-status="Live"]) .throne {filter:saturate(.25)}
+.worker-map:not([data-status="Live"]) .throne-fire {display:none}
+.orbit-on {color:#85ff14;animation:orbit-arrive .65s ease-out}
+.orbit-off {color:#303b3c;opacity:.63}
+@keyframes orbit-arrive {from{color:white;opacity:.2}}
+.orbit-total {
+  position:absolute;top:66%;left:50%;transform:translate(-50%,-50%);
+  display:grid;text-align:center;color:#d4dece;font-size:3cqw;line-height:1.2;
+}
+.orbit-total strong {font-variant-numeric:tabular-nums;font-size:8cqw;line-height:1.05;font-weight:600;letter-spacing:-.04em;color:#fff8df}
 .orbit-key {font-size:13px;color:#bdc9c0}
+.orbit-key span:first-child::before {border-radius:1px;transform:rotate(45deg);margin-right:9px}
 .orbit-key b {color:#eff7ef;font-weight:600}
 @container(max-width:850px) {
   .overview-history .panel {grid-column:1/-1}
-  .orbit {min-height:280px}
 }
 @container(max-width:450px) {
-  .orbit {min-height:230px}
-  .orbit-total {font-size:11px}
-  .orbit-total strong {font-size:24px}
   .worker-map h2 {font-size:16px}
+  .orbit-key {font-size:12px}
 }
 @media(prefers-reduced-motion:reduce){
-  .orbit-on,.orbit-off {animation:none;transition:none}
+  .orbit-on {animation:none}
+  .throne-fire {display:none}
 }

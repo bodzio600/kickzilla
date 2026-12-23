@@ -536,6 +536,20 @@ async fn run_job(
         }
     }
 }
+/// Hourly cleanup. Every table that grows on its own has an age and a row limit.
+/// Orders that were ever paid or reached a Stripe payment are never deleted.
+const RETENTION: &str = "
+DELETE FROM events e USING (
+  SELECT id, row_number() OVER (PARTITION BY subscription_id ORDER BY id DESC) AS n FROM events
+) r WHERE r.id=e.id AND (r.n>1000 OR e.created_at<now()-interval '30 days');
+DELETE FROM sessions WHERE expires_at<now();
+DELETE FROM email_tokens WHERE expires_at<now()-interval '1 hour';
+DELETE FROM orders o USING (
+  SELECT id, row_number() OVER (PARTITION BY user_id ORDER BY created_at DESC) AS n FROM orders
+  WHERE status IN ('cancelled','failed') AND paid_at IS NULL AND payment_intent IS NULL
+    AND stripe_subscription IS NULL AND stripe_invoice IS NULL AND subscription_id IS NULL
+) r WHERE r.id=o.id AND (r.n>50 OR o.created_at<now()-interval '90 days');
+";
 async fn connect_db() -> Result<Arc<Db>> {
     let (db, connection) = tokio_postgres::connect(
         &env::var("DATABASE_URL").context("DATABASE_URL is required")?,
@@ -608,7 +622,7 @@ async fn main() -> Result<()> {
               SELECT id FROM viewer_samples WHERE created_at < now() - interval '72 hours'
               ORDER BY created_at LIMIT 5000 FOR UPDATE SKIP LOCKED
           )", &[]).await?;
-          if iteration%1200==0 {db.execute("DELETE FROM events WHERE created_at<now()-interval '30 days'",&[]).await?;db.execute("DELETE FROM sessions WHERE expires_at<now()",&[]).await?;}
+          if iteration%1200==0 {db.batch_execute(RETENTION).await?;}
           iteration+=1;
          }
         }

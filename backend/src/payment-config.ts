@@ -13,6 +13,7 @@ export function paymentConfig(env:NodeJS.ProcessEnv) {
     && !!env.APP_URL && (!live || (environment==="production" && webhook &&
       env.APP_URL.startsWith("https://") && env.COOKIE_SECURE==="true")));
   const enabled = ready && mode!=="disabled" && (environment==="development" || live);
-  return {environment,mode,enabled,live,stripe,webhook:stripe && webhook};
+  const adminTestAccess = enabled && environment==="development" && mode==="stripe_test";
+  return {environment,mode,enabled,live,stripe,adminTestAccess,webhook:stripe && webhook};
 }
 export const payments = paymentConfig(process.env);

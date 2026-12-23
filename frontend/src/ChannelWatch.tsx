@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bell, Clock3, Radio, Server, Users, X } from "lucide-react";
 import type { Subscription } from "./api";
 import { readProfile } from "./kickProfile";
-import { statusLabel } from "./components";
+import { EngineHeader } from "./EngineHeader";
 import type { Profile } from "./ChannelPreview";
 
 export function useChannelWatch(sub: Subscription | undefined, visible: boolean) {
@@ -98,19 +98,12 @@ export function Monitor({sub,watch,online}:{sub:Subscription;watch:Watch;online:
   const data = watch.profile;
   const stale = !!watch.error || !!data?.stale;
   const apiState = stale ? (data ? "Cached" : "Unavailable") : data ? "Available" : "Checking…";
-  const status = running && !online ? "worker_offline" : sub.status;
-  const issue = ["worker_offline","capacity_limit","lookup_error","connection_error"].includes(status);
   const connected = sub.active_viewers;
   const target = sub.target_viewers;
   const progress = target > 0 ? Math.min(100, Math.max(0, connected / target * 100)) : 0;
 
   return <section className="panel monitor" aria-label="Session health">
-    <header>
-      <h2>Session health</h2>
-      <span className={"health-state "+(issue ? "warn" : running && status==="running" ? "ok" : "")}>
-        {status === "ramping" ? "Connecting" : statusLabel(status)}
-      </span>
-    </header>
+    <EngineHeader sub={sub} online={online}/>
     <div className="health-summary">
       <div className="health-count">
         <span><Users size={15}/>{online ? "Connected" : "Last count"}</span>

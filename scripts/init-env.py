@@ -42,6 +42,9 @@ for key in ['POSTGRES_PASSWORD','CHANNEL_CACHE_KEY']:
    text = '\n'.join(f'{key}={new_value}' if line == key+'=' else line for line in text.split('\n'))
   else:
    text += f'\n{key}={new_value}\n'
+for key in ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "DISCORD_WEBHOOK_URL", "ADMIN_NOTIFICATION_EMAIL"]:
+ if key not in values:
+  text += f"\n{key}=\n"
 if text != env_file.read_text():
  from tempfile import NamedTemporaryFile
  with NamedTemporaryFile(mode='w', dir=root, delete=False, prefix='.env.') as out:

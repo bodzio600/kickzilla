@@ -9,14 +9,14 @@ assert.equal(paymentConfig({APP_ENV:"development",PAYMENT_MODE:"stripe_live",STR
 assert.equal(paymentConfig({APP_ENV:"production",PAYMENT_MODE:"stripe_live",STRIPE_SECRET_KEY:"sk_test_fixture"}).enabled,false);
 assert.equal(paymentConfig({APP_ENV:"production",PAYMENT_MODE:"stripe_live",STRIPE_SECRET_KEY:"sk_live_fixture"}).enabled,false);
 const cart={recurring:true,planId:"mega",channel:"cart_test",days:7};
-async function run(live) {
+async function run(live,admin=false) {
   Object.assign(process.env,{APP_ENV:live?"production":"development",COOKIE_SECURE:"true",
     PAYMENT_MODE:live?"stripe_live":"stripe_test",APP_URL:"https://example.test",
     STRIPE_SECRET_KEY:live?"sk_live_fixture":"sk_test_fixture",STRIPE_WEBHOOK_SECRET:"whsec_"+randomUUID()});
   for(const name of ["billing","payment-config","catalog"])delete require.cache[require.resolve("./dist/"+name)];
   const {Billing}=require("./dist/billing");
   const billing=new Billing({pool:db});
-  const id=randomUUID(),email=id+"@example.test",req={user:{id,email}};
+  const id=randomUUID(),email=id+"@example.test",req={user:{id,email,is_admin:admin}};
   const sessions=billing.stripe.checkout.sessions;
   let s,created=0;
   sessions.create=async (params,opts)=>{
@@ -40,6 +40,7 @@ async function run(live) {
   };
   try {
     await db.query("INSERT INTO users(id,email,password_hash,display_name) VALUES($1,$2,'disabled','Fixture')",[id,email]);
+    if(admin) await db.query("UPDATE users SET is_admin=true WHERE id=$1",[id]);
     await assert.rejects(billing.checkout(req,{...cart,amount:1}));
     await Promise.all([billing.checkout(req,cart),billing.checkout(req,cart)]);
     assert.equal(created,1);
@@ -74,7 +75,27 @@ async function run(live) {
     const history=()=>billing.list(req);
     const expiry=async()=> (await db.query("SELECT expires_at FROM subscriptions WHERE user_id=$1",[id])).rows[0]?.expires_at.getTime();
     assert.equal((await history()).orders[0].status,live?"paid":"test_paid");
-    assert.equal(await expiry(),live?(now+interval)*1000:undefined);
+    assert.equal(await expiry(),live||admin?(now+interval)*1000:undefined);
+    assert.equal((await history()).renewal.has_access,live||admin);
+    if(admin) {
+      const session=(await db.query("SELECT * FROM subscriptions WHERE user_id=$1",[id])).rows[0];
+      assert.equal(session.test_access,true);
+      assert.equal(session.desired_state,"paused");
+      const {AppController}=require("./dist/app.controller");
+      const c=await db.connect();
+      try {
+        // Keep start/pause uncommitted so no worker can pick up the fixture.
+        await c.query("BEGIN");
+        const app=new AppController({pool:{connect:async()=>({release(){},query:(sql,values)=>
+          ["BEGIN","COMMIT","ROLLBACK"].includes(sql)?Promise.resolve():c.query(sql,values)})}});
+        await assert.rejects(app.update({user:{id:randomUUID(),is_admin:true}},session.id,{desiredState:"running"}));
+        await assert.rejects(app.update({user:{id,is_admin:false}},session.id,{desiredState:"running"}));
+        assert.equal((await app.update(req,session.id,{desiredState:"running"})).desired_state,"running");
+        assert.equal((await app.update(req,session.id,{desiredState:"paused"})).desired_state,"paused");
+        await c.query("UPDATE users SET is_admin=false WHERE id=$1",[id]);
+        await assert.rejects(app.update(req,session.id,{desiredState:"running"}));
+      } finally {await c.query("ROLLBACK");c.release()}
+    }
     await assert.rejects(billing.checkout(req,cart));
     await assert.rejects(billing.renewal({user:{id:randomUUID()}},s.metadata.order,"stop"));
     await billing.renewal(req,s.metadata.order,"stop");
@@ -86,12 +107,12 @@ async function run(live) {
     sub.latest_invoice={status:"open",attempt_count:3,next_payment_attempt:now+86400};
     await notify("invoice.payment_failed",event);
     assert.equal((await history()).renewal.attempts,3);
-    assert.equal(await expiry(),live?(now+interval)*1000:undefined);
+    assert.equal(await expiry(),live||admin?(now+interval)*1000:undefined);
     invoices.unshift(invoice(now+interval));
     item.current_period_end+=interval;
     sub.latest_invoice=invoices[0];sub.status="active";
     await Promise.all([notify("invoice.paid",event),notify("invoice.paid",event)]);
-    assert.equal(await expiry(),live?(now+2*interval)*1000:undefined);
+    assert.equal(await expiry(),live||admin?(now+2*interval)*1000:undefined);
     assert.equal((await history()).orders.filter(o=>o.status.endsWith("paid")).length,2);
     const intent=invoices[0].payments.data[0].payment.payment_intent;
     const charge={livemode:live,currency:"usd",amount:2400,amount_refunded:100,disputed:false};
@@ -102,10 +123,11 @@ async function run(live) {
     await notify("charge.refunded",{payment_intent:intent});
     await notify("charge.refunded",{payment_intent:intent});
     assert.equal((await history()).orders[0].status,"refunded");
+    assert.equal((await history()).renewal.has_access,false);
     sub.status="canceled";
     await notify("customer.subscription.deleted",sub);
     assert.equal((await history()).renewal,undefined);
-    console.log("PASS",live?"mock live":"mock test","checkout, session validation, signatures, replay, ownership, cancellation, refunds");
+    console.log("PASS",live?"mock live":admin?"mock admin test + engine controls":"mock test","checkout, session validation, signatures, replay, ownership, cancellation, refunds");
   } finally {await db.query("DELETE FROM users WHERE id=$1",[id]);}
 }
-run(false).then(()=>run(true)).catch(e=>{console.error(e);process.exitCode=1}).finally(()=>db.end());
+run(false).then(()=>run(false,true)).then(()=>run(true)).catch(e=>{console.error(e);process.exitCode=1}).finally(()=>db.end());

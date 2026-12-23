@@ -25,7 +25,8 @@ export async function hashPassword(password: string) {
   const hash = (await scrypt(password, salt, 64)) as Buffer;
   return `${salt}:${hash.toString("hex")}`;
 }
-export async function verifyPassword(password: string, encoded: string) {
+export async function verifyPassword(password: string, encoded: string | null) {
+  if (!encoded) return false;
   const [salt, hex] = encoded.split(":");
   const hash = (await scrypt(password, salt, 64)) as Buffer;
   const stored = Buffer.from(hex, "hex");

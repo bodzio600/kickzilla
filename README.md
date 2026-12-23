@@ -69,9 +69,41 @@ Point a separately configured HTTPS reverse proxy for that domain to `http://127
 
 The frontend uses same-origin API requests. Provider and database credentials stay on the server.
 
+### Admin payment notifications
+
+Set either or both destinations in the root `.env` and run `./run.sh`.
+
+```dotenv
+DISCORD_WEBHOOK_URL=
+ADMIN_NOTIFICATION_EMAIL=
+```
+
+Use a standard Discord channel webhook URL from discord.com without query parameters. Treat it as a secret. Email uses the existing SMTP settings and a single operator address. Go to **Administration → Notifications**, test delivery and enable each event separately. All switches default to off. Account verification and password resets are independent.
+
+Messages contain the plan, period, amount in USD and channel name. Live purchases, renewals and full refunds are separate from simulated or Stripe test payments. Only new events are queued. Failed deliveries get up to five attempts. Turning off an event discards pending messages for that destination.
+
+Run `docker compose exec -T backend node < tests/notifications.cjs` for a test with temporary tables and simulated deliveries.
+
+### Google sign-in (optional)
+
+1. In [Google Auth Platform](https://console.cloud.google.com/auth/clients), configure branding and audience, then create an OAuth client of type **Web application**. Add test users if required by the audience settings.
+2. Register the exact authorized redirect URI `https://your-domain.example/api/auth/google/callback`. For local development use `http://localhost:3100/api/auth/google/callback` with `APP_URL=http://localhost:3100`, `FRONTEND_BIND=127.0.0.1` and `COOKIE_SECURE=false`. A LAN IP over plain HTTP does not qualify under [Google's redirect rules](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation).
+3. Fill in the root `.env` and run `./run.sh`. Keep the secret on the backend. The callback URL is derived from `APP_URL`.
+
+```dotenv
+APP_URL=https://your-domain.example
+COOKIE_SECURE=true
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+```
+
+Open the exact configured origin. The Google button appears on login and registration when both credentials are set. New users sign in with a Google-verified email. Existing password users sign in normally and choose **Settings → Connect Google** with the same email. A Google-only account can add a password through the reset email flow if SMTP is configured. Keep an alternative sign-in method available before disabling Google.
+
+Run `docker compose exec -T backend node < tests/google.cjs` to test the flow using temporary database tables and simulated Google token responses.
+
 ### Accounts and email
 
-`APP_ENV=development` creates accounts immediately. `APP_ENV=production` creates an account only after the visitor opens the emailed link (valid 24 hours). Password reset works in both modes once SMTP is configured (link valid 1 hour). Without SMTP, production sign-up returns an error instead of skipping confirmation. Existing accounts are unaffected.
+`APP_ENV=development` creates accounts immediately. `APP_ENV=production` creates a password account only after the visitor opens the emailed link (valid 24 hours). Password reset works in both modes once SMTP is configured (link valid 1 hour). Without SMTP, production sign-up returns an error instead of skipping confirmation. Existing accounts are unaffected.
 
 ```dotenv
 APP_ENV=production
@@ -123,7 +155,7 @@ Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in the root .env, then run ./run
 
 Use the signing secret printed by that listener. For live operation configure a public HTTPS endpoint at /api/billing/webhook with its own signing secret and checkout.session.completed, checkout.session.expired and checkout.session.async_payment_succeeded. LAN addresses cannot receive Stripe webhooks directly.
 
-New Stripe purchases renew automatically every 7 or 30 days. Existing one-time purchases stay prepaid. Test invoices never grant live access. Cancellation takes effect at the end of the paid period. Subscribe to invoice.paid, invoice.payment_failed, invoice.updated, customer.subscription.updated, customer.subscription.deleted, charge.refunded and charge.dispute.created/closed in addition to the Checkout events above.
+New Stripe purchases renew automatically every 7 or 30 days. Existing one-time purchases stay prepaid. In development with Stripe Test enabled, an administrator with a paid test subscription and no other active plan can start real workers. This access starts paused and expires when the administrator role is removed or the backend starts outside development Stripe Test. Test purchases by regular users and dry runs never grant engine access. Cancellation takes effect at the end of the paid period. Subscribe to invoice.paid, invoice.payment_failed, invoice.updated, customer.subscription.updated, customer.subscription.deleted, charge.refunded and charge.dispute.created/closed in addition to the Checkout events above.
 
 In Stripe Dashboard → Billing → Revenue recovery, configure automatic card retries in each environment. Suggested schedule for weekly plans is three retries within the week, then cancellation. The app reads attempt_count and next_payment_attempt and never launches competing payment attempts. A failed payment does not extend access.
 
@@ -187,6 +219,23 @@ Real lists are ignored by Git and excluded from the Docker build context and ima
 ├── docs/                       # Architecture notes and original design reference
 └── backup/                     # Generated private backups; ignored by Git
 ```
+
+## Data retention
+
+The worker cleans up at startup and every hour; samples are trimmed continuously. The API cleans the Kick cache at startup and every hour.
+
+| Table | Limit |
+| --- | --- |
+| `viewer_samples` | 72 hours |
+| `events` | 30 days and the newest 1000 per subscription |
+| `viewer_settings_history` | newest 20 per subscription |
+| `sessions` | until expiry (7 days) |
+| `email_tokens` | 1 hour after expiry |
+| `kick_media_cache` | up to 24 hours and 5000 rows |
+| `orders` | cancelled or failed without a payment: 90 days and the newest 50 per user; all others are kept |
+| `tickets`, `ticket_messages` | kept; 10 open requests per user, 200 customer messages per request |
+
+Accounts, subscriptions and paid orders are never deleted automatically.
 
 ## Back up and restore
 

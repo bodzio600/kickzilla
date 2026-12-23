@@ -1,3 +1,4 @@
+import { payments } from "./payment-config";
 import { setKickStorage } from "./kick";
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { Pool } from "pg";
@@ -31,6 +32,10 @@ export class Database implements OnModuleInit, OnModuleDestroy {
       await c.query(readFileSync("migrations/014_ticket_messages.sql", "utf8"));
       await c.query(readFileSync("migrations/015_email_tokens.sql", "utf8"));
       await c.query(readFileSync("migrations/016_recurring.sql", "utf8"));
+      await c.query(readFileSync("migrations/017_test_access.sql", "utf8"));
+      await c.query(readFileSync("migrations/018_google.sql", "utf8"));
+      await c.query(readFileSync("migrations/019_notifications.sql", "utf8"));
+      if (!payments.adminTestAccess) await c.query("UPDATE subscriptions SET expires_at=now(),desired_state='paused' WHERE test_access AND expires_at>now()");
       await c.query("COMMIT");
       this.stopCleanup = setKickStorage(this.pool);
     } catch (e) {

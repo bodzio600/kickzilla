@@ -61,10 +61,12 @@ export class Billing {
     const {rows}=await this.db.pool.query(
       `SELECT ${fields} FROM orders o WHERE user_id=$1 AND payment_mode=$2
        ORDER BY (status='pending') DESC,created_at DESC LIMIT 50`,[req.user.id,config.mode]);
-    const renewal=(await this.db.pool.query(`SELECT ${fields},o.invoice_url FROM orders o
+    const renewal=(await this.db.pool.query(`SELECT ${fields},o.invoice_url,
+      EXISTS(SELECT 1 FROM subscriptions s WHERE s.id=o.subscription_id AND s.user_id=o.user_id
+        AND s.expires_at>now() AND (NOT s.test_access OR $3)) AS has_access FROM orders o
       WHERE user_id=$1 AND payment_mode=$2 AND stripe_subscription IS NOT NULL
-      AND renewal_status NOT IN ('canceled','incomplete_expired')`,[req.user.id,config.mode])).rows[0];
-    return {...config,orders:rows,renewal};
+      AND renewal_status NOT IN ('canceled','incomplete_expired')`,[req.user.id,config.mode,config.adminTestAccess && req.user.is_admin])).rows[0];
+    return {...config,adminTestAccess:config.adminTestAccess && req.user.is_admin,orders:rows,renewal};
   }
 
   @Post("checkout") @UseGuards(SessionGuard)
@@ -81,7 +83,7 @@ export class Billing {
       if((await c.query(`SELECT 1 FROM orders WHERE user_id=$1 AND payment_mode=$2
         AND stripe_subscription IS NOT NULL AND renewal_status NOT IN ('canceled','incomplete_expired')`,
         [req.user.id,config.mode])).rowCount) throw new ConflictException("Manage your existing subscription first.");
-      if(config.live && (await c.query("SELECT 1 FROM subscriptions WHERE user_id=$1 AND plan_id!='trial' AND expires_at>now()",[req.user.id])).rowCount)
+      if(config.live && (await c.query("SELECT 1 FROM subscriptions WHERE NOT test_access AND user_id=$1 AND plan_id!='trial' AND expires_at>now()",[req.user.id])).rowCount)
         throw new ConflictException("Your prepaid plan is still active. Subscribe after it expires.");
       const prior=(await c.query<Order>("SELECT * FROM orders WHERE user_id=$1 AND payment_mode=$2 AND status='pending'",[req.user.id,config.mode])).rows[0];
       if(prior) {
@@ -217,6 +219,10 @@ export class Billing {
         if((await c.query("SELECT 1 FROM orders WHERE stripe_invoice=$1",[invoice.id])).rowCount) break;
       }
       let access=root.subscription_id;
+      const testAdmin=config.adminTestAccess && (await c.query(
+        "SELECT is_admin FROM users WHERE id=$1 FOR UPDATE",[root.user_id])).rows[0]?.is_admin;
+      const sandbox=testAdmin && !(await c.query(`SELECT 1 FROM subscriptions
+        WHERE user_id=$1 AND NOT test_access AND expires_at>now()`,[root.user_id])).rowCount;
       for(const inv of invoices.reverse()) {
         const line=inv.lines.data[0];
         if(!inv.id || inv.livemode!==config.live || inv.currency!=="usd" || inv.amount_paid!==root.amount ||
@@ -225,19 +231,38 @@ export class Billing {
         const payment=inv.payments?.data.find(p=>p.status==="paid")?.payment.payment_intent;
         const intent=typeof payment==="string"?payment:payment?.id;
         if(!intent) throw new BadRequestException("Missing invoice payment.");
-        if((await c.query("SELECT 1 FROM orders WHERE stripe_invoice=$1",[inv.id])).rowCount) continue;
+        const existing=(await c.query<Order>("SELECT * FROM orders WHERE stripe_invoice=$1",[inv.id])).rows[0];
         const end=line.period.end;
-        if(config.live) {
+        // A paid sandbox invoice may predate the development access feature.
+        if(existing) {
+          if(!sandbox || access || existing.status!=="test_paid" || existing.user_id!==root.user_id ||
+             existing.payment_intent!==intent || subscription.status!=="active" || end*1000<=Date.now()) continue;
+          const pi=await this.stripe!.paymentIntents.retrieve(intent,{expand:["latest_charge"]});
+          const charge=pi.latest_charge;
+          if(!charge || typeof charge==="string" || charge.livemode || !charge.paid || charge.refunded ||
+             charge.disputed || charge.amount!==root.amount || charge.currency!=="usd") continue;
+        }
+        if(config.live || sandbox) {
           if(!access) {
-            await c.query("UPDATE users SET trial_used=true WHERE id=$1",[root.user_id]);
-            await c.query("UPDATE subscriptions SET expires_at=now(),desired_state='paused' WHERE user_id=$1 AND plan_id='trial' AND expires_at>now()",[root.user_id]);
+            if(config.live) {
+              await c.query("UPDATE users SET trial_used=true WHERE id=$1",[root.user_id]);
+              await c.query("UPDATE subscriptions SET expires_at=now(),desired_state='paused' WHERE user_id=$1 AND plan_id='trial' AND expires_at>now()",[root.user_id]);
+            }
             access=randomUUID();
-            await c.query(`INSERT INTO subscriptions(id,user_id,plan_id,channel,viewer_limit,target_viewers,expires_at)
-              VALUES($1,$2,$3,$4,$5,$5,to_timestamp($6))`,[access,root.user_id,root.plan,root.channel,root.slots,end]);
+            await c.query(`INSERT INTO subscriptions(id,user_id,plan_id,channel,viewer_limit,target_viewers,expires_at,test_access)
+              VALUES($1,$2,$3,$4,$5,$5,to_timestamp($6),$7)`,[access,root.user_id,root.plan,root.channel,root.slots,end,!config.live]);
+            if(root.stripe_invoice) await c.query("UPDATE orders SET subscription_id=$2 WHERE id=$1",[root.id,access]);
           } else {
-            await c.query("UPDATE subscriptions SET expires_at=greatest(expires_at,to_timestamp($2)) WHERE id=$1",[access,end]);
+            await c.query(`UPDATE subscriptions SET expires_at=greatest(expires_at,to_timestamp($2)),
+              desired_state=CASE WHEN expires_at<=now() THEN 'paused' ELSE desired_state END
+              WHERE id=$1 AND user_id=$3 AND test_access=$4`,[access,end,root.user_id,!config.live]);
           }
-          await c.query("INSERT INTO events(subscription_id,message) VALUES($1,$2)",[access,`Subscription paid for ${root.days} days.`]);
+          await c.query("INSERT INTO events(subscription_id,message) VALUES($1,$2)",[access,
+            config.live ? `Subscription paid for ${root.days} days.` : "Stripe test access activated for administrator."]);
+        }
+        if(existing) {
+          await c.query("UPDATE orders SET subscription_id=$2 WHERE id=$1",[existing.id,access]);
+          continue;
         }
         const paid=config.live?"paid":"test_paid";
         const at=inv.status_transitions.paid_at||inv.created;
@@ -281,11 +306,11 @@ export class Billing {
       await c.query(`UPDATE orders SET refunded_amount=greatest(refunded_amount,$2),disputed=$3,
         status=CASE WHEN $4 THEN 'refunded' ELSE status END WHERE id=$1`,
         [order.id,charge.amount_refunded,charge.disputed,full]);
-      if(full && previous.status==="paid" && order.subscription_id) {
+      if(full && ["paid","test_paid"].includes(previous.status) && order.subscription_id) {
         // A refund of a historical invoice must not revoke a later paid period.
         await c.query(`UPDATE subscriptions SET expires_at=now(),desired_state='paused'
           WHERE id=$1 AND expires_at>now() AND NOT EXISTS
-          (SELECT 1 FROM orders WHERE subscription_id=$1 AND status='paid' AND paid_at>
+          (SELECT 1 FROM orders WHERE subscription_id=$1 AND status IN ('paid','test_paid') AND paid_at>
             (SELECT paid_at FROM orders WHERE id=$2))`,[order.subscription_id,order.id]);
       }
     });

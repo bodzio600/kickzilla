@@ -143,7 +143,8 @@ let storage: Pool | undefined;
 // media lists on demand after a deployment. Never persist session or playback tokens.
 export function setKickStorage(pool: Pool) {
   storage = pool;
-  const cleanup = () => pool.query("DELETE FROM kick_media_cache WHERE expires_at<=now()")
+  const cleanup = () => pool.query(`DELETE FROM kick_media_cache WHERE expires_at<=now()
+    OR path IN (SELECT path FROM kick_media_cache ORDER BY fetched_at DESC OFFSET 5000)`)
     .catch(()=>console.warn("Kick media cache cleanup failed"));
   void cleanup();
   const timer = setInterval(cleanup,hour);

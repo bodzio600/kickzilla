@@ -1,6 +1,7 @@
+import { SettingsHeader } from "./EngineHeader";
 import { WorkerMap } from "./WorkerMap";
 import "./viewer-settings.css";
-import { SlidersHorizontal, History, ChevronDown, Play, Pause } from "lucide-react";
+import { History, ChevronDown, Play, Pause } from "lucide-react";
 import { ChannelPreview } from "./ChannelPreview";
 import { FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -435,10 +436,7 @@ export function ViewerControls({
   }
   return (
     <div className="panel control-panel" id="viewer-controls">
-      <div className="panel-heading">
-        <h2><SlidersHorizontal size={18} aria-hidden/>Viewer settings</h2>
-        <StatusBadge status={sub.status} />
-      </div>
+      <SettingsHeader/>
       <form onSubmit={save} className="form-stack">
         <label>
           Kick channel

@@ -9,7 +9,7 @@ const sub={id:"sub",channel:"demo",plan_id:"mega",viewer_limit:100,expires_at:ne
   const page=await browser.newPage();
   page.setDefaultTimeout(5000);
   const plans=await (await page.request.get(base+"/api/plans")).json();
-  let renewal={id:"test",plan:"mega",channel:"demo",days:7,amount:800,renewal_status:"active",period_end:sub.expires_at,cancel_at_end:false,attempts:0};
+  let renewal={has_access:true,id:"test",plan:"mega",channel:"demo",days:7,amount:800,renewal_status:"active",period_end:sub.expires_at,cancel_at_end:false,attempts:0};
   await page.route("**/api/**",route=>{
     const path=new URL(route.request().url()).pathname;
     if(path.includes("/renewal/test/")) renewal.cancel_at_end=path.endsWith("stop");

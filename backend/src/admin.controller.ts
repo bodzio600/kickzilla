@@ -1,3 +1,4 @@
+import { ready, deliver } from "./notifications";
 import {
   BadRequestException,
   Body,
@@ -41,6 +42,37 @@ const settings = z.strictObject({
 @UseGuards(SessionGuard, AdminGuard)
 export class AdminController {
   constructor(private db: Database) {}
+
+  @Get("notifications")
+  async notifications() {
+    const {rows}=await this.db.pool.query("SELECT * FROM notification_settings ORDER BY kind");
+    return {ready, settings:Object.fromEntries(rows.map(({kind,discord,email})=>[kind,{discord,email}]))};
+  }
+
+  @Patch("notifications")
+  async toggleNotification(@Body() body:unknown) {
+    const {kind,medium,enabled}=parse(z.strictObject({
+      kind:z.enum(["purchase","renewal","refund","test"]),
+      medium:z.enum(["discord","email"]),enabled:z.boolean(),
+    }),body);
+    if (enabled && !ready[medium]) throw new BadRequestException("Configure this destination first.");
+    // The column name comes only from the strict enum above.
+    await this.db.pool.query(`UPDATE notification_settings SET ${medium}=$1 WHERE kind=$2`,[enabled,kind]);
+    if (!enabled) await this.db.pool.query(
+      "DELETE FROM notification_queue WHERE kind=$1 AND medium=$2 AND sent_at IS NULL",[kind,medium]);
+    return this.notifications();
+  }
+
+  @Post("notifications/test")
+  async testNotification(@Body() body:unknown) {
+    const {medium}=parse(z.strictObject({medium:z.enum(["discord","email"])}),body);
+    try {
+      await deliver(medium,"Test notification · Your alerts are connected.");
+      return {ok:true};
+    } catch {
+      throw new BadRequestException("Delivery failed. Check the destination and server configuration.");
+    }
+  }
 
   @Get("settings")
   async settings() {
@@ -141,13 +173,17 @@ export class AdminController {
 
   @Get("users")
   users(@Query("page") page: unknown) {
-    return this.list(page, `SELECT id, email, display_name, is_admin, created_at
-      FROM users ORDER BY created_at DESC, id DESC`);
+    return this.list(page, `SELECT u.id, u.email, u.display_name, u.is_admin, u.created_at, a.plan_id, a.test_access,
+      CASE WHEN a.expires_at>now() THEN 'Active' WHEN a.id IS NULL THEN 'No plan' ELSE 'Expired' END AS access_status
+      FROM users u LEFT JOIN LATERAL (
+        SELECT id,plan_id,expires_at,test_access FROM subscriptions WHERE user_id=u.id
+        ORDER BY (expires_at>now()) DESC,test_access,(plan_id!='trial') DESC,created_at DESC LIMIT 1
+      ) a ON true ORDER BY u.created_at DESC, u.id DESC`);
   }
 
   @Get("subscriptions")
   subscriptions(@Query("page") page: unknown) {
-    return this.list(page, `SELECT s.id, s.channel, s.plan_id, s.target_viewers, s.desired_state,
+    return this.list(page, `SELECT s.id, s.channel, s.plan_id, s.test_access, s.target_viewers, s.desired_state,
       s.expires_at, u.email, CASE WHEN s.expires_at <= now() THEN 'expired'
         WHEN s.desired_state='paused' THEN 'paused'
         WHEN s.runtime_at IS NULL OR s.runtime_at < now()-interval '15 seconds' THEN 'worker_offline'
@@ -208,7 +244,7 @@ export class AdminController {
         u.email, u.display_name, s.channel, s.plan_id, s.expires_at
       FROM tickets t JOIN users u ON u.id=t.user_id
       LEFT JOIN LATERAL (SELECT channel, plan_id, expires_at FROM subscriptions
-        WHERE user_id=u.id ORDER BY created_at DESC LIMIT 1) s ON true
+        WHERE user_id=u.id ORDER BY (expires_at>now()) DESC,test_access,(plan_id!='trial') DESC,created_at DESC LIMIT 1) s ON true
       WHERE t.id=$1`,
       [id],
     );

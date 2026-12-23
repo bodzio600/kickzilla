@@ -16,6 +16,7 @@ export type Plan = {
   description: string;
 };
 export type Subscription = {
+  test_access?: boolean;
   id: string;
   plan_id: string;
   channel: string;
