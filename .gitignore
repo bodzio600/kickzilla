@@ -13,3 +13,4 @@ worker/proxies/tokens.txt
 __pycache__/
 *.pyc
 .run.worker
+frontend/ssr/

@@ -1,3 +1,4 @@
+import { origin, pages } from "./pages";
 import { useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, Plan, User } from "./api";
@@ -20,6 +21,20 @@ export function App() {
       .catch((e) => setCatalogError(e.message));
   }, []);
   useEffect(() => {
+    const path = location.pathname;
+    const page = Object.hasOwn(pages, path) ? pages[path] : null;
+    document.title = page?.[0] ?? "kickZILLA";
+    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    if (description) description.content = page?.[1] ?? "";
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (page) {
+      canonical ??= document.createElement("link");
+      canonical.rel = "canonical";
+      canonical.href = origin + path;
+      document.head.appendChild(canonical);
+    } else {
+      canonical?.remove();
+    }
     window.scrollTo(0, 0);
     if (location.hash) {
       requestAnimationFrame(() =>
