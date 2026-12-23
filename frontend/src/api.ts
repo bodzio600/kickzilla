@@ -49,6 +49,7 @@ export type DashboardData = {
   subscriptions: Subscription[];
   events: Event[];
   worker: { online: boolean; last_seen?: string };
+  support: { unread: number; waiting: number };
 };
 export type Sample = {
   active_viewers: number;
@@ -71,10 +72,10 @@ export async function api<T = any>(
     .json()
     .catch(() => ({ message: "The server returned an invalid response." }));
   if (!r.ok)
-    throw new Error(
+    throw Object.assign(new Error(
       Array.isArray(data.message)
         ? data.message.join(" ")
         : data.message || "Request failed.",
-    );
+    ), { status: r.status });
   return data;
 }

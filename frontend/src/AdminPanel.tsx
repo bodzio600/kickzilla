@@ -3,6 +3,7 @@ import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, User } from "./api";
 import { Notice, StatusBadge } from "./components";
+import { SupportInbox } from "./Support";
 
 type Settings = {
   proxy_attempts: number;
@@ -19,14 +20,6 @@ type AdminSubscription = {
   desired_state: "running" | "paused";
   status: string;
   expires_at: string;
-};
-type Ticket = {
-  id: string;
-  email: string;
-  subject: string;
-  message: string;
-  status: "open" | "closed";
-  created_at: string;
 };
 type Page<T> = { items: T[]; hasMore: boolean };
 type Proxy = {
@@ -55,7 +48,7 @@ const advancedFields = [
 ] as const;
 const date = (value: string) => new Date(value).toLocaleString();
 
-export function AdminPanel() {
+export function AdminPanel({ waiting }: { waiting: number }) {
   const [params] = useSearchParams();
   const section = sections.find(([key]) => key === params.get("section"))?.[0] ?? "settings";
 
@@ -71,6 +64,9 @@ export function AdminPanel() {
             to={`?section=${key}`}
           >
             {label}
+            {key === "tickets" && waiting > 0 && (
+              <span className="nav-alert"><span className="alert-dot" />{waiting}<span className="sr-only"> waiting for a reply</span></span>
+            )}
           </Link>
         ))}
       </nav>
@@ -122,37 +118,7 @@ export function AdminPanel() {
           )}
         />
       )}
-      {section === "tickets" && (
-        <AdminList<Ticket>
-          key="tickets"
-          resource="tickets"
-          headers={["Ticket", "Account", "Status", "Submitted", "Action"]}
-          row={(ticket, update, busy) => (
-            <>
-              <td>
-                <details>
-                  <summary>{ticket.subject}</summary>
-                  <p className="admin-ticket-message">{ticket.message}</p>
-                </details>
-              </td>
-              <td>{ticket.email}</td>
-              <td>{ticket.status === "open" ? "Open" : "Closed"}</td>
-              <td>{date(ticket.created_at)}</td>
-              <td>
-                <button
-                  className="button secondary"
-                  disabled={busy}
-                  onClick={() => update(ticket.id, {
-                    status: ticket.status === "open" ? "closed" : "open",
-                  })}
-                >
-                  {ticket.status === "open" ? "Close" : "Reopen"}
-                </button>
-              </td>
-            </>
-          )}
-        />
-      )}
+      {section === "tickets" && <SupportInbox />}
     </>
   );
 }
@@ -326,7 +292,7 @@ function ProxyList() {
 function AdminList<T extends { id: string }>({
   resource, headers, row,
 }: {
-  resource: "users" | "subscriptions" | "tickets";
+  resource: "users" | "subscriptions";
   headers: string[];
   row: (item: T, update: Update, busy: boolean) => ReactNode;
 }) {

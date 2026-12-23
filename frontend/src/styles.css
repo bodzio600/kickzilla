@@ -379,10 +379,6 @@ input[type="range"] {
 .admin-table-scroll + .admin-toolbar {
   margin-top: 16px;
 }
-.admin-ticket-message {
-  width: clamp(180px, 30vw, 460px);
-  white-space: pre-wrap;
-}
 .range-label {
   display: flex;
   align-items: center;
@@ -1094,31 +1090,6 @@ input[type="range"] {
 }
 .current-plan .button {
   margin-left: auto;
-}
-.ticket {
-  border-top: 1px solid #2c382e;
-  padding: 20px 0;
-}
-.ticket > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  align-items: center;
-}
-.ticket b {
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.ticket p {
-  font-size: 12px;
-  color: #a4b8aa;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 12px 0;
-}
-.ticket small {
-  font-size: 10px;
-  color: #6e8979;
 }
 .mobile-only,
 .sidebar-shade {
@@ -2346,3 +2317,7 @@ input[type="range"] {
 @media (max-width:380px) {
   .channel-tabs button svg:first-child {display:none}
 }
+.auth-forgot {align-self:flex-end;margin-top:-8px;font-size:12px;color:#a4bd98}
+.auth-forgot:hover {color:var(--green)}
+.auth-form > p b {color:#dbe6d6;overflow-wrap:anywhere}
+.auth-switch .inline-link {margin-left:5px}

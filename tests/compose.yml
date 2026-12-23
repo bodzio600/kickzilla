@@ -30,6 +30,20 @@ services:
       interval: 2s
       timeout: 2s
       retries: 20
+  mail:
+    image: axllent/mailpit:latest
+  backend-mail:
+    image: kickzilla-backend:local
+    environment:
+      DATABASE_URL: postgres://kickzilla_test:${POSTGRES_PASSWORD}@db:5432/kickzilla_test
+      APP_ENV: production
+      APP_URL: https://kickzilla.test
+      SMTP_HOST: mail
+      SMTP_PORT: 1025
+      SMTP_FROM: kickZILLA <no-reply@kickzilla.test>
+    depends_on:
+      backend: { condition: service_healthy }
+      mail: { condition: service_healthy }
   mock:
     image: node:24-alpine
     command: [node, /tests/mock-provider.cjs]

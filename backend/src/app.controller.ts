@@ -30,6 +30,7 @@ import {
   verifyPassword,
 } from "./auth";
 import { plans, availability } from "./catalog";
+import { confirmEmails, requireMail, sendLink } from "./mail";
 const channel = z
   .string()
   .trim()
@@ -42,6 +43,7 @@ const email = z
   .email()
   .max(254)
   .transform((v) => v.toLowerCase());
+const linkToken = z.string().regex(/^[a-f0-9]{64}$/, "This link is incomplete. Open it again from the email.");
 const password = z.string().min(12, "Use at least 12 characters.").max(128);
 export function parse<T>(schema: z.ZodType<T>, data: unknown): T {
   const r = schema.safeParse(data);
@@ -50,6 +52,18 @@ export function parse<T>(schema: z.ZodType<T>, data: unknown): T {
       r.error.issues[0]?.message || "Invalid request.",
     );
   return r.data;
+}
+export const ticketReply = z.string().trim().min(1, "Write a message first.").max(4000);
+export async function ticketMessages(db: Database, id: string) {
+  // The opening message lives on the ticket itself; replies follow it.
+  const result = await db.pool.query(
+    `SELECT '0' AS id, false AS from_admin, message, created_at FROM tickets WHERE id=$1
+     UNION ALL
+     SELECT * FROM (SELECT id::text, from_admin, message, created_at
+       FROM ticket_messages WHERE ticket_id=$1 ORDER BY ticket_messages.id) replies`,
+    [id],
+  );
+  return result.rows;
 }
 @Controller("api")
 export class AppController {
@@ -89,8 +103,16 @@ export class AppController {
       }),
       body,
     );
+    if (confirmEmails) requireMail();
     const id = randomUUID();
     const hash = await hashPassword(b.password);
+    if (confirmEmails) {
+      // Same answer either way: only the inbox owner learns whether an account exists.
+      const taken = await this.db.pool.query("SELECT 1 FROM users WHERE email=$1", [b.email]);
+      if (taken.rowCount) await sendLink(this.db, "reset", b.email);
+      else await sendLink(this.db, "register", b.email, { passwordHash: hash, displayName: b.displayName });
+      return { confirmEmail: true };
+    }
     try {
       await this.db.pool.query(
         "INSERT INTO users(id,email,password_hash,display_name) VALUES($1,$2,$3,$4)",
@@ -122,11 +144,23 @@ export class AppController {
       b.email,
     ]);
     const user = r.rows[0];
+    const pending = user ? undefined : (await this.db.pool.query(
+      `SELECT password_hash, display_name FROM email_tokens
+       WHERE email=$1 AND kind='register' AND expires_at>now() ORDER BY created_at DESC LIMIT 1`,
+      [b.email],
+    )).rows[0];
     const valid = await verifyPassword(
       b.password,
-      user?.password_hash ||
+      (user || pending)?.password_hash ||
         "00000000000000000000000000000000:" + "00".repeat(64),
     );
+    if (valid && pending) {
+      await sendLink(this.db, "register", b.email, {
+        passwordHash: pending.password_hash,
+        displayName: pending.display_name,
+      });
+      throw new HttpException("Confirm your email first. Open the latest link we sent you.", 403);
+    }
     if (!user || !valid)
       throw new HttpException("Email or password is incorrect.", 401);
     await issueSession(this.db, res, user.id);
@@ -136,6 +170,60 @@ export class AppController {
       display_name: user.display_name,
       is_admin: user.is_admin,
     };
+  }
+  @Post("auth/verify") @HttpCode(200) async verify(
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const b = parse(z.object({ token: linkToken }), body);
+    const r = await this.db.pool.query(
+      `WITH pending AS (
+        DELETE FROM email_tokens WHERE token_hash=$2 AND kind='register' AND expires_at>now() RETURNING *
+      )
+      INSERT INTO users(id,email,password_hash,display_name)
+      SELECT $1,email,password_hash,display_name FROM pending
+      ON CONFLICT DO NOTHING RETURNING id,email,display_name,is_admin`,
+      [randomUUID(), digest(b.token)],
+    );
+    if (!r.rowCount)
+      throw new BadRequestException(
+        "This link has expired or was already used. If you confirmed your email before, sign in.",
+      );
+    await this.db.pool.query("DELETE FROM email_tokens WHERE email=$1", [r.rows[0].email]);
+    await issueSession(this.db, res, r.rows[0].id);
+    return r.rows[0];
+  }
+  @Post("auth/forgot") @HttpCode(200) async forgot(@Body() body: unknown) {
+    const b = parse(z.object({ email }), body);
+    requireMail();
+    const r = await this.db.pool.query("SELECT 1 FROM users WHERE email=$1", [b.email]);
+    // Not awaited: waiting for SMTP would reveal that the account exists.
+    if (r.rowCount)
+      sendLink(this.db, "reset", b.email).catch((e) => console.error("Password reset:", e.message));
+    return { ok: true };
+  }
+  @Post("auth/reset") @HttpCode(200) async reset(
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const b = parse(z.object({ token: linkToken, password }), body);
+    const r = await this.db.pool.query(
+      `WITH used AS (
+        DELETE FROM email_tokens WHERE token_hash=$1 AND kind='reset' AND expires_at>now() RETURNING email
+      ), changed AS (
+        UPDATE users u SET password_hash=$2 FROM used WHERE u.email=used.email
+        RETURNING u.id, u.email, u.display_name, u.is_admin
+      ), signed_out AS (
+        DELETE FROM sessions WHERE user_id IN (SELECT id FROM changed)
+      )
+      SELECT * FROM changed`,
+      [digest(b.token), await hashPassword(b.password)],
+    );
+    if (!r.rowCount)
+      throw new BadRequestException("This link has expired or was already used. Request a new one.");
+    await this.db.pool.query("DELETE FROM email_tokens WHERE email=$1", [r.rows[0].email]);
+    await issueSession(this.db, res, r.rows[0].id);
+    return r.rows[0];
   }
   @Get("auth/me") @UseGuards(SessionGuard) me(@Req() req: AuthRequest) {
     return req.user;
@@ -192,6 +280,7 @@ export class AppController {
         req.user.id,
       ]);
       await c.query("DELETE FROM sessions WHERE user_id=$1", [req.user.id]);
+      await c.query("DELETE FROM email_tokens WHERE email=$1", [req.user.email]);
       await c.query("COMMIT");
     } catch (e) {
       await c.query("ROLLBACK");
@@ -223,7 +312,7 @@ export class AppController {
   @Get("dashboard") @UseGuards(SessionGuard) async dashboard(
     @Req() req: AuthRequest,
   ) {
-    const [subs, user, worker, events] = await Promise.all([
+    const [subs, user, worker, events, support] = await Promise.all([
       this.db.pool.query(
         "SELECT *, CASE WHEN runtime_at>now()-interval '15 seconds' THEN active_viewers ELSE 0 END AS active_viewers, CASE WHEN expires_at<=now() THEN 'expired' WHEN desired_state='paused' THEN 'paused' WHEN runtime_at IS NULL OR runtime_at<now()-interval '15 seconds' THEN 'worker_offline' ELSE status END AS status FROM subscriptions WHERE user_id=$1 ORDER BY created_at DESC",
         [req.user.id],
@@ -239,12 +328,19 @@ export class AppController {
         "SELECT e.*,s.channel FROM events e JOIN subscriptions s ON s.id=e.subscription_id WHERE s.user_id=$1 ORDER BY e.id DESC LIMIT 50",
         [req.user.id],
       ),
+      this.db.pool.query(
+        `SELECT (SELECT count(*)::int FROM tickets WHERE user_id=$1 AND user_unread) AS unread,
+          CASE WHEN $2 THEN (SELECT count(*)::int FROM tickets
+            WHERE status='open' AND NOT last_from_admin) ELSE 0 END AS waiting`,
+        [req.user.id, req.user.is_admin],
+      ),
     ]);
     return {
       user: { ...req.user, ...user.rows[0] },
       subscriptions: subs.rows,
       worker: worker.rows[0] || { online: false },
       events: events.rows,
+      support: support.rows[0],
       availability,
     };
   }
@@ -407,7 +503,7 @@ export class AppController {
   ) {
     return (
       await this.db.pool.query(
-        "SELECT * FROM tickets WHERE user_id=$1 ORDER BY created_at DESC",
+        "SELECT * FROM tickets WHERE user_id=$1 ORDER BY updated_at DESC, id",
         [req.user.id],
       )
     ).rows;
@@ -429,5 +525,36 @@ export class AppController {
         [randomUUID(), req.user.id, b.subject, b.message],
       )
     ).rows[0];
+  }
+  @Get("tickets/:id") @UseGuards(SessionGuard) async ticketThread(
+    @Req() req: AuthRequest,
+    @Param("id") rawId: string,
+  ) {
+    const id = parse(z.uuid(), rawId);
+    // Mark as read before loading, so a reply landing in between stays unread.
+    const ticket = await this.db.pool.query(
+      "UPDATE tickets SET user_unread=false WHERE id=$1 AND user_id=$2 RETURNING *",
+      [id, req.user.id],
+    );
+    if (!ticket.rowCount) throw new NotFoundException("Ticket not found.");
+    return { ...ticket.rows[0], messages: await ticketMessages(this.db, id) };
+  }
+  @Post("tickets/:id/messages") @UseGuards(SessionGuard) async replyTicket(
+    @Req() req: AuthRequest,
+    @Param("id") rawId: string,
+    @Body() body: unknown,
+  ) {
+    const id = parse(z.uuid(), rawId);
+    const { message } = parse(z.strictObject({ message: ticketReply }), body);
+    const result = await this.db.pool.query(
+      `WITH ticket AS (
+        UPDATE tickets SET status='open', last_from_admin=false, updated_at=now()
+        WHERE id=$1 AND user_id=$2 RETURNING id
+      )
+      INSERT INTO ticket_messages(ticket_id, from_admin, message) SELECT id, false, $3 FROM ticket`,
+      [id, req.user.id, message],
+    );
+    if (!result.rowCount) throw new NotFoundException("Ticket not found.");
+    return { ok: true };
   }
 }

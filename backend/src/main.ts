@@ -6,6 +6,7 @@ import { raw, json, Request, Response, NextFunction } from "express";
 import { isIP } from "node:net";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { Database } from "./database";
+import { checkMail } from "./mail";
 import { AdminGuard, SessionGuard } from "./auth";
 import { AppController } from "./app.controller";
 import { AdminController } from "./admin.controller";
@@ -35,31 +36,7 @@ async function main() {
     }
     next();
   });
-  app.use(
-    "/api",
-    rateLimit({
-      windowMs: 60000,
-      limit: 300,
-      skip: req => req.path.startsWith("/internal/channel/") && !!process.env.CHANNEL_CACHE_KEY &&
-        req.get("x-channel-cache-key") === process.env.CHANNEL_CACHE_KEY,
-      standardHeaders: "draft-8",
-      legacyHeaders: false,
-    }),
-  );
-  app.use(
-    "/api/auth",
-    rateLimit({
-      windowMs: 15 * 60000,
-      limit: 30,
-      // Only credential attempts count; GET /auth/me runs on every page load.
-      skip: (req) => req.method === "GET",
-      standardHeaders: "draft-8",
-      legacyHeaders: false,
-      message: {
-        message: "Too many authentication requests. Try again later.",
-      },
-    }),
-  );
+  // General and sign-in limits live in frontend/nginx.conf; this port is loopback-only.
   app.use(
     "/api/channel-checker",
     rateLimit({
@@ -77,6 +54,7 @@ async function main() {
   );
   app.enableShutdownHooks();
   await app.listen(8100, "0.0.0.0");
+  void checkMail();
 }
 main().catch((e) => {
   console.error(e.message);

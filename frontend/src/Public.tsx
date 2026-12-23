@@ -1,6 +1,6 @@
-import { FormEvent, useEffect, memo, useState } from "react";
+import { useEffect, memo, useState } from "react";
 
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -84,155 +84,6 @@ export function Pricing({ plans, user }: { plans: Plan[]; user: User | null }) {
           >
             Try it free <ArrowUpRight size={17} />
           </Link>
-        </div>
-      </div>
-    </div>
-  );
-}
-export function Auth({
-  mode,
-  onLogin,
-}: {
-  mode: "login" | "register";
-  onLogin: (u: User) => void;
-}) {
-  const [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const [search] = useSearchParams();
-  const navigate = useNavigate();
-  const register = mode === "register";
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setError("");
-    setBusy(true);
-    const f = new FormData(e.currentTarget);
-    try {
-      const u = await api<User>("/auth/" + mode, "POST", {
-        email: f.get("email"),
-        password: f.get("password"),
-        ...(register ? { displayName: f.get("name") } : {}),
-      });
-      onLogin(u);
-      navigate(
-        search.get("plan")
-          ? "/dashboard/billing?" + search.toString()
-          : "/dashboard" +
-              (search.get("channel")
-                ? "?channel=" + encodeURIComponent(search.get("channel")!)
-                : ""),
-      );
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="auth-page">
-      <div className="auth-art">
-        <Brand />
-        <div className="auth-story">
-          <span className="eyebrow">THE CITY IS WAITING</span>
-          <h1>
-            Your stream.
-            <br />
-            Your crowd.
-            <br />
-            <em>Your monster.</em>
-          </h1>
-          <p>A control room for your next chapter.</p>
-          <div className="auth-trust">
-            <ShieldCheck size={18} /> No Kick password. No stream key.
-          </div>
-        </div>
-        <p className="auth-art-foot">kickZILLA / ATOMIC VIEWERS</p>
-      </div>
-      <div className="auth-side">
-        <Link to="/" className="back-link">
-          <ArrowLeft size={16} /> Back to the city
-        </Link>
-        <div className="auth-form">
-          <img
-            src="/assets/avatars/rex.png"
-            className="auth-avatar"
-            alt="Green kaiju mascot"
-          />
-          <span className="eyebrow">
-            {register ? "A NEW MONSTER AWAKENS" : "WELCOME BACK, MONSTER"}
-          </span>
-          <h2>{register ? "Hatch your account." : "Back to the controls."}</h2>
-          <p>
-            {register
-              ? "Your free viewer trial is a few clicks away."
-              : "Sign in to your kickZILLA control room."}
-          </p>
-          <form className="form-stack" onSubmit={submit}>
-            {register && (
-              <label>
-                Your name
-                <input
-                  name="name"
-                  placeholder="How should we call you?"
-                  autoComplete="name"
-                  minLength={2}
-                  maxLength={40}
-                  required
-                />
-              </label>
-            )}
-            <label>
-              {register ? "Email address" : "Email or username"}
-              <input
-                name="email"
-                type={register ? "email" : "text"}
-                placeholder="you@example.com"
-                autoComplete={register ? "email" : "username"}
-                autoCapitalize="none"
-                required
-                maxLength={254}
-              />
-            </label>
-            <label>
-              Password
-              <input
-                name="password"
-                type="password"
-                placeholder={
-                  register ? "At least 12 characters" : "Enter your password"
-                }
-                autoComplete={register ? "new-password" : "current-password"}
-                minLength={register ? 12 : 1}
-                maxLength={128}
-                required
-              />
-            </label>
-            {error && <Notice error>{error}</Notice>}
-            <button className="button primary full" disabled={busy}>
-              {busy ? "Please wait…" : register ? "Create account" : "Sign in"}
-              <ArrowUpRight size={18} />
-            </button>
-          </form>
-          {register && (
-            <p className="fine-print">
-              By creating an account, you agree to our{" "}
-              <Link to="/terms">terms & privacy notice</Link>.
-            </p>
-          )}
-          <p className="auth-switch">
-            {register ? "Already hatched?" : "New to the city?"}{" "}
-            <Link
-              to={
-                (register ? "/login" : "/register") +
-                (search.toString() ? "?" + search.toString() : "")
-              }
-            >
-              {register ? "Sign in" : "Create an account"} →
-            </Link>
-          </p>
-          <div className="auth-module-note">
-            <Eye size={16} /> Viewer trial available · Chat & follow bots
-            unavailable
-          </div>
         </div>
       </div>
     </div>
@@ -327,8 +178,8 @@ export function Terms() {
         <p>
           Only enter your public channel name. Never enter your Kick password or
           stream key. Contact the installation operator using the support
-          section for account assistance, data export or deletion. Password
-          reset by email and automated ticket replies are not configured.
+          section for account assistance, data export or deletion. Your email
+          address is used to confirm your account and reset your password.
         </p>
         <h2>Before public deployment</h2>
         <p>

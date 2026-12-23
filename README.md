@@ -16,7 +16,7 @@ Requires Docker Engine, Docker Compose v2+, Bash, `flock`, Python 3 and internet
 ./run.sh
 ```
 
-This creates missing `.env` files with a new random database password, validates Compose, builds all three application images and waits for service health checks. Existing values and database data are preserved. The script adds a random CHANNEL_CACHE_KEY to the root .env if it is missing. A file lock prevents concurrent starts. The first build downloads dependencies; subsequent builds reuse Docker and BuildKit caches. `node_modules` and Rust `target` directories are not copied from the host.
+This creates the root `.env` if missing with a new random database password, validates Compose, builds all three application images and waits for service health checks. Existing values and database data are preserved. The script adds a random CHANNEL_CACHE_KEY to the root .env if it is missing. A file lock prevents concurrent starts. The first build downloads dependencies; subsequent builds reuse Docker and BuildKit caches. `node_modules` and Rust `target` directories are not copied from the host.
 
 Open the website and create your own account. New accounts start with standard access.
 
@@ -32,7 +32,7 @@ Do not use `docker compose down -v` unless you intend to delete the database.
 
 ## Configuration and future domain
 
-Each application directory contains a fresh `.env` and a safe `.env.example`. The root `.env` controls Compose. Environment files are ignored by Git and created with mode `0600`; no credentials or user data were copied from the old application.
+Edit only the root `.env` and run `./run.sh`. Compose passes each service its own variables. The private file is ignored by Git and uses mode 0600. The template is `.env.example`.
 
 | Variable            | Default                 | Purpose                                          |
 | ------------------- | ----------------------- | ------------------------------------------------ |
@@ -67,11 +67,30 @@ FRONTEND_PORT=3100
 
 Point a separately configured HTTPS reverse proxy for that domain to `http://127.0.0.1:3100`, then run `./run.sh`. Nginx accepts the domain without rebuilding the frontend. `APP_URL` configures the accepted browser origin; it does not provision DNS, TLS certificates or a proxy. The frontend calls the relative `/api` path on either a port or domain, so no browser API URL needs changing.
 
-`frontend/.env` is intentionally free of secrets; the production UI uses same-origin API requests. Provider endpoints and credentials are configured in `worker/.env`. Database credentials are injected into backend and worker by Compose.
+The frontend uses same-origin API requests. Provider and database credentials stay on the server.
+
+### Accounts and email
+
+`APP_ENV=development` creates accounts immediately. `APP_ENV=production` creates an account only after the visitor opens the emailed link (valid 24 hours). Password reset works in both modes once SMTP is configured (link valid 1 hour). Without SMTP, production sign-up returns an error instead of skipping confirmation. Existing accounts are unaffected.
+
+```dotenv
+APP_ENV=production
+APP_URL=https://your-domain.example
+COOKIE_SECURE=true
+SMTP_HOST=smtp.your-provider.example
+SMTP_PORT=587
+SMTP_USER=your-login
+SMTP_PASSWORD='your-password'
+SMTP_FROM='kickZILLA <no-reply@your-domain.example>'
+```
+
+Use the SMTP details from any provider and add the SPF and DKIM records it lists to your domain's DNS. Port 587 requires STARTTLS, 465 uses TLS. Run `./run.sh`, then look for `SMTP connection verified.` in `docker compose logs backend`.
+
+Request limits are in `frontend/nginx.conf`: 300 requests a minute per session and address, 1500 per address, and 30 sign-in or sign-up attempts per address refilling at 2 a minute. An HTTPS proxy on the same host must send `X-Forwarded-For`, otherwise all visitors share one address.
 
 ### Administration
 
-The Administration link appears in the dashboard for accounts with `users.is_admin = true`. The panel lists accounts, manages the proxy list, starts or pauses active subscriptions, and closes or reopens support tickets. Worker settings are stored in `app_settings`. The worker refreshes them every three seconds. The provider timeout applies to HTTP requests and WebSocket setup. The channel check interval controls how often a running subscription looks up its stream.
+The Administration link appears in the dashboard for accounts with `users.is_admin = true`. The panel lists accounts, manages the proxy list, starts or pauses active subscriptions, and answers support tickets. The support inbox filters by who wrote last, searches customers and messages, and can reply to or close several tickets at once. Administrators see an alert in the header and sidebar while a customer is waiting for a reply. Worker settings are stored in `app_settings`. The worker refreshes them every three seconds. The provider timeout applies to HTTP requests and WebSocket setup. The channel check interval controls how often a running subscription looks up its stream.
 
 Arrival style, natural fluctuation and the connection ramp are per-channel settings a subscriber edits in their own Viewer engine, so each subscription tunes its own crowd. Channel lookups use the direct connection; the saved proxy list (default `192.168.1.32:10101`, added at startup) is used only for the viewer token and watching WebSocket. Proxies are stored in `proxies`, editable and testable from the panel; each entry can be checked with an HTTP CONNECT (or a SOCKS5 handshake) probe.
 
@@ -92,9 +111,11 @@ UPDATE users SET is_admin = true WHERE email = 'owner@example.test';
 - Persistent support requests and service status page.
 - Egg / Mega Kaiju / Atomic King catalogue adapted from the reference: $9 / $24 / $58 for 30 days or $3 / $8 / $24 for 7 days.
 
-**Chat bot and follow bot are unavailable.** Their controls are disabled and their status is visible on the site and dashboard. Checkout requires Stripe configuration. Support requests are stored locally; email delivery and automatic replies are not configured.
+**Chat bot and follow bot are unavailable.** Their controls are disabled and their status is visible on the site and dashboard. Checkout requires Stripe configuration. Support requests are stored locally; ticket notifications by email and automatic replies are not configured.
 
 ### Stripe Checkout
+
+Use `APP_ENV=development` with `PAYMENT_MODE=dry_run` for local simulations or `stripe_test` for Stripe sandbox checkout. Set `disabled` to stop checkout. Live sales require `APP_ENV=production`, `PAYMENT_MODE=stripe_live`, a live secret, webhook secret, HTTPS and secure cookies.
 
 Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in the root .env, then run ./run.sh. Start with a Stripe test secret. Hosted Checkout requires no browser key. APP_URL must match the browser origin. For local testing, use the Stripe CLI on the Docker host with the same Stripe account.
 

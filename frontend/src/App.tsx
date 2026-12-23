@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, Plan, User } from "./api";
-import { Auth, Landing, Pricing, SystemStatus, Terms } from "./Public";
+import { Auth, destination, ForgotPassword, ResetPassword, VerifyEmail } from "./Auth";
+import { Landing, Pricing, SystemStatus, Terms } from "./Public";
 import { Dashboard } from "./Dashboard";
 export function App() {
   const [user, setUser] = useState<User | null>(null),
@@ -42,33 +43,22 @@ export function App() {
         />
         <Route path="/status" element={<SystemStatus />} />
         <Route path="/terms" element={<Terms />} />
-        <Route
-          path="/login"
-          element={
-            user ? (
-              <Navigate to="/dashboard" replace />
-            ) : (
-              <Auth key="login" mode="login" onLogin={setUser} />
-            )
-          }
-        />
-        <Route
-          path="/register"
-          element={
-            user ? (
-              <Navigate
-                to={
-                  (location.search.includes("plan=")
-                    ? "/dashboard/billing"
-                    : "/dashboard") + location.search
-                }
-                replace
-              />
-            ) : (
-              <Auth key="register" mode="register" onLogin={setUser} />
-            )
-          }
-        />
+        {(["login", "register"] as const).map((mode) => (
+          <Route
+            key={mode}
+            path={"/" + mode}
+            element={
+              user ? (
+                <Navigate to={destination(location)} replace />
+              ) : (
+                <Auth key={mode} mode={mode} onLogin={setUser} />
+              )
+            }
+          />
+        ))}
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/verify" element={<VerifyEmail onLogin={setUser} />} />
+        <Route path="/reset-password" element={<ResetPassword onLogin={setUser} />} />
         <Route
           path="/dashboard/*"
           element={
@@ -82,7 +72,7 @@ export function App() {
                 onUser={setUser}
               />
             ) : (
-              <Navigate to="/login" replace />
+              <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
             )
           }
         />

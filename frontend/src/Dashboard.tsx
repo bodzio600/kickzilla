@@ -17,7 +17,7 @@ import {
   Eye,
   LayoutDashboard,
   LogOut,
-  Menu, Search, ScanSearch,
+  Menu, MessageCircle, Search, ScanSearch,
   Radio,
   Settings,
   Shield,
@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { api, DashboardData, Plan, User } from "./api";
 import { AdminPanel } from "./AdminPanel";
+import { Support } from "./Support";
 import {
   Brand,
   Notice,
@@ -63,6 +64,8 @@ export function Dashboard({
       setData(d);
       setError("");
     } catch (e) {
+      // The session expired or was revoked elsewhere: go to sign-in and come back here.
+      if ((e as { status?: number }).status === 401) return onLogout();
       setError((e as Error).message);
     }
   }, [tab]);
@@ -146,12 +149,14 @@ export function Dashboard({
             <NavLink key={to} to={to}>
               <Icon size={18} />
               {label}
+              {label === "Support" && <NavAlert count={data?.support.unread} label="unread replies" />}
             </NavLink>
           ))}
           {(data?.user ?? user).is_admin && (
             <NavLink to="/dashboard/admin">
               <Shield size={18} />
               Administration
+              <NavAlert count={data?.support.waiting} label="customers waiting for a reply" />
             </NavLink>
           )}
         </nav>
@@ -215,6 +220,13 @@ export function Dashboard({
             </span>
           </div>
           <div>
+            {!!data?.support.waiting && (
+              <Link to="/dashboard/admin?section=tickets" className="support-alert"
+                aria-label={`${data.support.waiting} support tickets need a reply`}>
+                <span className="alert-dot" /><MessageCircle size={16} />{data.support.waiting}
+                <span className="alert-text">to answer</span>
+              </Link>
+            )}
             <ChannelSearch />
             <Link to="/status" className="header-status">
               <span
@@ -329,7 +341,7 @@ export function Dashboard({
                 />
               )}
               {tab === "admin" &&
-                (data.user.is_admin ? <AdminPanel /> : (
+                (data.user.is_admin ? <AdminPanel waiting={data.support.waiting} /> : (
                   <Notice error>Administrator access is required.</Notice>
                 ))}
               {![
@@ -364,6 +376,11 @@ export function Dashboard({
       </div>
     </div>
   );
+}
+function NavAlert({ count, label }: { count?: number; label: string }) {
+  return count ? (
+    <span className="nav-alert"><span className="alert-dot" />{count}<span className="sr-only"> {label}</span></span>
+  ) : null;
 }
 function statusLabelShort(s: string) {
   return (
@@ -504,109 +521,6 @@ function TrialForm({
       )}
       {error && <Notice error>{error}</Notice>}
     </div>
-  );
-}
-function Support() {
-  const [tickets, setTickets] = useState<any[]>([]),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const [search] = useSearchParams();
-  useEffect(() => {
-    api("/tickets")
-      .then(setTickets)
-      .catch((e) => setError(e.message));
-  }, []);
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    const form = e.currentTarget;
-    const f = new FormData(form);
-    try {
-      const ticket = await api("/tickets", "POST", {
-        subject: f.get("subject"),
-        message: f.get("message"),
-      });
-      setTickets((t) => [ticket, ...t]);
-      form.reset();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <>
-      <PageTitle
-        eyebrow="WE’RE IN YOUR CORNER"
-        title="A little help?"
-        description="Send the installation operator a question, report an issue or request a plan."
-      />
-      <div className="dashboard-grid">
-        <div className="panel">
-          <div className="panel-title">
-            <h3>Open a support request</h3>
-          </div>
-          <form className="form-stack" onSubmit={submit}>
-            <label>
-              Subject
-              <input
-                name="subject"
-                defaultValue={search.get("subject") || ""}
-                placeholder="What can we help with?"
-                required
-                minLength={3}
-                maxLength={120}
-              />
-            </label>
-            <label>
-              Message
-              <textarea
-                name="message"
-                placeholder="Tell us what happened, or which plan you need…"
-                rows={6}
-                required
-                minLength={10}
-                maxLength={4000}
-              />
-            </label>
-            {error && <Notice error>{error}</Notice>}
-            <button className="button primary" disabled={busy}>
-              {busy ? "Sending…" : "Send request"}
-              <ArrowUpRight size={16} />
-            </button>
-            <p className="muted small-text">
-              Requests are stored locally for the operator. Email notifications
-              and automatic replies are not configured.
-            </p>
-          </form>
-        </div>
-        <div className="panel">
-          <div className="panel-title">
-            <h3>Your requests</h3>
-            <span className="badge neutral">{tickets.length}</span>
-          </div>
-          {!tickets.length ? (
-            <div className="chart-empty">
-              <CircleHelp size={24} />
-              <b>No requests yet.</b>
-              <span>Your support history will appear here.</span>
-            </div>
-          ) : (
-            tickets.map((t) => (
-              <article className="ticket" key={t.id}>
-                <div>
-                  <b>{t.subject}</b>
-                  <span className="badge neutral">{t.status}</span>
-                </div>
-                <p>{t.message}</p>
-                <small>{new Date(t.created_at).toLocaleString()}</small>
-              </article>
-            ))
-          )}
-        </div>
-      </div>
-    </>
   );
 }
 function SettingsPage({

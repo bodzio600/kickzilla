@@ -40,6 +40,7 @@ export function sessionToken(req: Request) {
 }
 export async function issueSession(db: Database, res: Response, id: string) {
   const token = randomBytes(32).toString("hex");
+  await db.pool.query("DELETE FROM sessions WHERE expires_at<now()");
   await db.pool.query(
     "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '7 days')",
     [digest(token), id],

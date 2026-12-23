@@ -181,6 +181,12 @@ async function account() {
     );
     const ticket = (await request("/tickets", "GET", undefined, a.cookie)).body;
     assert.equal(ticket.length, 1);
+    const threadPath = "/tickets/" + ticket[0].id;
+    assert.equal((await request(threadPath, "GET", undefined, b.cookie)).status, 404);
+    assert.equal((await request(threadPath + "/messages", "POST", { message: "Not mine" }, b.cookie)).status, 404);
+    assert.equal((await request("/admin" + threadPath, "GET", undefined, a.cookie)).status, 403);
+    assert.equal((await request(threadPath + "/messages", "POST", { message: "More detail" }, a.cookie)).status, 201);
+    assert.equal((await request(threadPath, "GET", undefined, a.cookie)).body.messages.length, 2);
     assert.equal(
       (
         await request(
@@ -236,6 +242,23 @@ async function account() {
       (await request("/auth/me", "GET", undefined, changed.cookie)).status,
       401,
     );
+    // One visitor running out of attempts must not lock out the others.
+    const net = "10." + [1, 2].map(() => Math.floor(Math.random() * 250)).join(".");
+    const from = (host, path, body, cookie = "") => fetch(base + path, {
+      method: body ? "POST" : "GET",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": `${net}.${host}`, Cookie: cookie },
+      body: body && JSON.stringify(body),
+    });
+    const attempts = [];
+    for (let i = 0; i < 32; i++)
+      attempts.push((await from(1, "/auth/verify", { token: "x" }, "kz_session=" + i)).status);
+    assert.equal(attempts[29], 400);
+    assert.equal(attempts[31], 429);
+    assert.equal((await from(2, "/auth/verify", { token: "x" })).status, 400);
+    const flood = async (cookie) =>
+      (await Promise.all(Array.from({ length: 200 }, () => from(3, "/auth/me", null, cookie)))).map((r) => r.status);
+    assert.ok((await flood("kz_session=one")).includes(429));
+    assert.equal((await from(3, "/auth/me", null, "kz_session=two")).status, 401, "sessions have separate allowances");
     console.log(
       "PASS: API authentication, ownership, trial race, limits, expiry, CSRF, billing, tickets and session revocation.",
     );

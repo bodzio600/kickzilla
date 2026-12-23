@@ -83,10 +83,33 @@ async function sub() {
       subject: "Proxy smoke test",
       message: "Verify administrator ticket actions.",
     });
-    await request("/admin/tickets/" + ticket.id, "PATCH", { status: "closed" });
-    assert.equal((await request("/admin/tickets")).items[0].status, "closed");
-    await request("/admin/tickets/" + ticket.id, "PATCH", { status: "open" });
-    assert.equal((await request("/admin/tickets")).items[0].status, "open");
+    const second = await request("/tickets", "POST", {
+      subject: "Second request",
+      message: "100% unrelated question.",
+    });
+    const ids = [ticket.id, second.id];
+    const inbox = (status, q = "") =>
+      request(`/admin/tickets?status=${status}&q=${encodeURIComponent(q)}`);
+    assert.deepEqual((await inbox("waiting")).items.map((t) => t.id), ids);
+    assert.equal((await request("/dashboard")).support.waiting, 2);
+    assert.deepEqual((await inbox("all", "100%")).items.map((t) => t.id), [second.id]);
+    await request("/admin/tickets?status=nope", "GET", undefined, 400);
+    await request("/admin/tickets/reply", "POST", { ids, message: "  ", close: false }, 400);
+    await request("/admin/tickets/reply", "POST", { ids: [randomUUID()], message: "x", close: false }, 404);
+    await request("/admin/tickets/reply", "POST", { ids, message: "We are on it.", close: false });
+    assert.deepEqual((await inbox("waiting")).counts, { waiting: 0, answered: 2, closed: 0, all: 2 });
+    assert.deepEqual((await request("/dashboard")).support, { unread: 2, waiting: 0 });
+    const thread = await request("/tickets/" + ticket.id);
+    assert.deepEqual(thread.messages.map((m) => m.from_admin), [false, true]);
+    assert.equal((await request("/dashboard")).support.unread, 1);
+    await request("/admin/tickets", "PATCH", { ids, status: "closed" });
+    assert.equal((await inbox("closed")).items.length, 2);
+    await request(`/tickets/${ticket.id}/messages`, "POST", { message: "Still broken." });
+    const waiting = await inbox("waiting");
+    assert.deepEqual(waiting.items.map((t) => [t.id, t.preview]), [[ticket.id, "Still broken."]]);
+    assert.equal((await request("/admin/tickets/" + ticket.id)).messages.length, 3);
+    await request("/admin/tickets/reply", "POST", { ids: [ticket.id], message: "Fixed.", close: true });
+    assert.equal((await inbox("closed")).items.length, 2);
     const s = await request("/subscriptions/trial", "POST", {
       channel: "mock_channel",
     });

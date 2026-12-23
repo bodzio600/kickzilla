@@ -55,7 +55,7 @@ const fs = require("node:fs");
       .getByLabel("Message", { exact: true })
       .fill("The browser integration test created this support request.");
     await page.getByRole("button", { name: "Send request" }).click();
-    await page.locator(".ticket").getByText("Browser test").waitFor();
+    await page.locator(".support-row").getByText("Browser test").waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(base + "/dashboard");
     await page.getByRole("heading", { name: /Welcome back/ }).waitFor();

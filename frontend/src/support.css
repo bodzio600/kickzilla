@@ -1,0 +1,154 @@
+.alert-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff6b4a;
+}
+.nav-alert, .support-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  background: #3b1d15;
+  color: #ffc1a8;
+  box-shadow: inset 0 0 0 1px #7a3d2b;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.nav-alert {padding: 2px 8px}
+.sidebar nav .nav-alert {margin-left: auto}
+.support-alert {min-height: 38px; padding: 0 13px; font-size: 13px; white-space: nowrap}
+.support-alert:hover {background: #4d271c}
+@media (prefers-reduced-motion: no-preference) {
+  .nav-alert .alert-dot, .support-alert .alert-dot {animation: alert-pulse 1.6s ease-out infinite}
+  @keyframes alert-pulse {
+    from {box-shadow: 0 0 0 0 #ff6b4a99}
+    70%, to {box-shadow: 0 0 0 8px #ff6b4a00}
+  }
+}
+
+.support-shell {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  height: clamp(480px, calc(100dvh - 260px), 860px);
+  margin-bottom: 24px;
+  background: #131614;
+  border: 1px solid #2a312c;
+  border-radius: 20px;
+  box-shadow: 0 10px 32px #0002;
+  overflow: hidden;
+}
+.support-list, .support-detail {display: flex; flex-direction: column; min-width: 0; min-height: 0}
+.support-list {border-right: 1px solid #2a312c; background: #101311}
+.support-list > ul {flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 8px; list-style: none; scrollbar-width: thin; scrollbar-color: #384339 transparent}
+.support-list > .support-empty {flex: 100}
+.support-list-head, .support-thread-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 72px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #2a312c;
+}
+.support-list-head {justify-content: space-between}
+.support-shell h2 {margin: 0; font-size: 17px; line-height: 1.3; letter-spacing: -.02em; overflow-wrap: anywhere}
+.support-tools {display: grid; gap: 12px; padding: 14px; border-bottom: 1px solid #2a312c}
+.support-search {display: flex; align-items: center; gap: 9px; padding: 0 15px; border: 1px solid #343d36; border-radius: 999px; background: #171b18; color: #a5b1a7}
+.support-search:focus-within {border-color: #75ca55; box-shadow: 0 0 0 3px #53fc1812}
+.support-search input[type=search]:not([type=range]):not([type=checkbox]) {min-height: 42px; padding: 0; border: 0; outline: none; background: none; color-scheme: dark}
+.support-filters {display: flex; flex-wrap: wrap; gap: 6px}
+.support-filters button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: #1a1f1b;
+  color: #b6c1b8;
+  font-size: 13px;
+  font-weight: 500;
+}
+.support-filters button:hover {color: white}
+.support-filters button[aria-pressed=true] {background: #21351d; color: var(--green); box-shadow: inset 0 0 0 1px #385732}
+.support-filters span {font-size: 12px; font-variant-numeric: tabular-nums; opacity: .8}
+.support-select-all {display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 20px; border-bottom: 1px solid #ffffff0d; color: #a5b1a7; font-size: 13px; cursor: pointer}
+.support-shell input[type=checkbox] {width: 17px; height: 17px; margin: 0; accent-color: var(--green); cursor: pointer}
+
+.support-row {display: flex; border-radius: 14px}
+.support-row + .support-row {margin-top: 2px}
+.support-row:hover {background: #181d19}
+.support-row.selected {background: #1c2a19; box-shadow: inset 0 0 0 1px #304b29}
+.support-check {display: grid; place-items: start center; width: 41px; padding-top: 14px; flex: none; cursor: pointer}
+.support-row > button {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  justify-items: start;
+  padding: 12px 14px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.support-check + button {padding-left: 0}
+.support-row > button:focus-visible {outline-offset: -2px; border-radius: 14px}
+.support-row-top {display: flex; align-items: center; gap: 8px; width: 100%}
+.support-row-top b, .support-customer, .support-preview {overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%}
+.support-row-top b {flex: 1; font-size: 14px; font-weight: 600; color: #eef3ef}
+.support-row time, .support-messages time {flex: none; font-size: 12px; color: #9ba79e; font-variant-numeric: tabular-nums}
+.support-customer {font-size: 12px; color: #a0c893}
+.support-preview {font-size: 13px; color: #a5b1a7}
+.support-pages {display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid #2a312c; font-size: 13px}
+
+.support-thread-head > div {flex: 1; min-width: 0}
+.support-thread-head > h2 {flex: 1}
+.support-thread-head p {margin: 3px 0 0; font-size: 13px; color: #a5b1a7; overflow-wrap: anywhere}
+.support-thread-head a {color: #a0ea83}
+.support-thread-head .button {flex: none}
+.support-shell .support-back {display: none; min-width: 44px; min-height: 44px; margin-left: -10px}
+.support-messages {flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 22px 20px; list-style: none; display: flex; flex-direction: column; gap: 16px; scrollbar-width: thin; scrollbar-color: #384339 transparent}
+.support-messages:focus-visible {outline-offset: -2px}
+.support-messages li {max-width: min(620px, 85%); align-self: flex-start}
+.support-messages li.mine {align-self: flex-end}
+.support-messages small {display: flex; gap: 9px; margin: 0 4px 6px; font-size: 12px; color: #c0cbc3}
+.support-messages .mine small {justify-content: flex-end}
+.support-messages p {margin: 0; padding: 11px 15px; border-radius: 16px 16px 16px 5px; background: #1f2521; color: #e6ede7; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere}
+.support-messages .mine p {border-radius: 16px 16px 5px 16px; background: #24401d; color: #effbea}
+.support-composer {margin: 0 14px 14px; padding: 6px; border: 1px solid #343d36; border-radius: 18px; background: #0f1210}
+.support-composer:focus-within {border-color: #75ca55; box-shadow: 0 0 0 3px #53fc1812}
+.support-shell .support-composer textarea {display: block; border: 0; outline: none; background: none; resize: none; field-sizing: content; min-height: 76px; max-height: 240px; font-size: 14px; line-height: 1.5}
+.support-composer > div:last-child {display: flex; align-items: center; justify-content: flex-end; gap: 8px}
+.support-composer small {margin: 0 auto 0 12px; font-size: 12px; color: #8f9c92}
+.support-composer .notice {margin: 4px 4px 6px}
+.support-detail > .notice {margin: 14px}
+.support-chosen {flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 8px 20px; list-style: none}
+.support-chosen li {display: flex; justify-content: space-between; gap: 14px; padding: 12px 0; border-bottom: 1px solid #ffffff0d; font-size: 13px; overflow-wrap: anywhere}
+.support-chosen span {color: #a5b1a7}
+.support-new {padding: 0 20px 20px; overflow-y: auto}
+.support-new .support-thread-head {margin: 0 -20px; flex: none}
+.support-new .button {align-self: flex-start}
+.support-empty {flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: 24px; text-align: center; color: #a5b1a7; font-size: 14px}
+.support-empty b {color: #e6ede7; font-weight: 600}
+
+@media (max-width: 1050px) {
+  .support-shell {grid-template-columns: minmax(0, 1fr); height: calc(100dvh - 230px); min-height: 440px}
+  .support-list {border-right: 0}
+  .support-detail, .support-shell.has-detail .support-list {display: none}
+  .support-shell.has-detail .support-detail {display: flex}
+  .support-shell .support-back {display: grid}
+  /* An open conversation gets the whole screen. */
+  .page-heading:has(~ .support-shell.has-detail), .admin-tabs:has(~ .support-shell.has-detail) {display: none}
+  .support-shell.has-detail {height: calc(100dvh - 190px); min-height: 380px}
+}
+@media (max-width: 600px) {
+  .alert-text, .support-composer small {display: none}
+  .support-thread-head {flex-wrap: wrap; padding: 10px 14px; gap: 8px}
+  .support-thread-head > div, .support-thread-head > h2 {flex-basis: calc(100% - 60px)}
+  .support-filters button, .support-check {min-height: 44px}
+  .support-shell .support-composer textarea, .support-search input[type=search] {font-size: 16px}
+  .support-alert svg, .support-alert ~ .initial {display: none}
+}

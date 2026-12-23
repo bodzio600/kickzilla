@@ -14,13 +14,21 @@ import {
 } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { parse } from "./app.controller";
+import { parse, ticketMessages, ticketReply } from "./app.controller";
 import { AdminGuard, SessionGuard } from "./auth";
 import { Database } from "./database";
 import { checkProxy, normalizeProxy } from "./proxy-check";
 
 const pageSize = 25;
 const pageNumber = z.coerce.number().int().min(1).max(100000).default(1);
+const ticketFilters = {
+  waiting: "t.status='open' AND NOT t.last_from_admin",
+  answered: "t.status='open' AND t.last_from_admin",
+  closed: "t.status='closed'",
+  all: "true",
+};
+const ticketFilter = z.enum(["waiting", "answered", "closed", "all"]).default("all");
+const ticketIds = z.array(z.uuid()).min(1).max(pageSize);
 const proxyColumns =
   "id, url, enabled, checked_at, check_ok, check_error, created_at";
 const settings = z.strictObject({
@@ -173,27 +181,77 @@ export class AdminController {
   }
 
   @Get("tickets")
-  tickets(@Query("page") page: unknown) {
-    return this.list(page, `SELECT t.id, t.subject, t.message, t.status, t.created_at, u.email
-      FROM tickets t JOIN users u ON u.id=t.user_id
-      ORDER BY (t.status='open') DESC, t.created_at DESC, t.id DESC`);
+  async tickets(@Query() query: Record<string, unknown>) {
+    const status = parse(ticketFilter, query.status);
+    const search = parse(z.string().trim().max(200).default(""), query.q);
+    const match = `($1='' OR strpos(lower(concat_ws(' ', t.subject, u.email, u.display_name, t.message)), lower($1))>0)`;
+    const [page, counts] = await Promise.all([
+      // Longest-waiting customers first; everything else by latest activity.
+      this.list(query.page, `SELECT t.id, t.subject, t.status, t.last_from_admin, t.created_at, t.updated_at,
+          u.email, u.display_name, coalesce((SELECT m.message FROM ticket_messages m
+            WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1), t.message) AS preview
+        FROM tickets t JOIN users u ON u.id=t.user_id
+        WHERE ${match} AND ${ticketFilters[status]}
+        ORDER BY ${status === "waiting" ? "t.updated_at" : "t.updated_at DESC"}, t.id`, [search]),
+      this.db.pool.query(`SELECT ${Object.entries(ticketFilters)
+        .map(([key, where]) => `(count(*) FILTER (WHERE ${where}))::int AS "${key}"`).join(", ")}
+        FROM tickets t JOIN users u ON u.id=t.user_id WHERE ${match}`, [search]),
+    ]);
+    return { ...page, counts: counts.rows[0] };
   }
 
-  @Patch("tickets/:id")
-  async setTicket(@Param("id") rawId: string, @Body() body: unknown) {
+  @Get("tickets/:id")
+  async ticket(@Param("id") rawId: string) {
     const id = parse(z.uuid(), rawId);
-    const { status } = parse(z.strictObject({ status: z.enum(["open", "closed"]) }), body);
     const result = await this.db.pool.query(
-      "UPDATE tickets SET status=$2 WHERE id=$1",
-      [id, status],
+      `SELECT t.id, t.subject, t.status, t.last_from_admin, t.created_at, t.updated_at,
+        u.email, u.display_name, s.channel, s.plan_id, s.expires_at
+      FROM tickets t JOIN users u ON u.id=t.user_id
+      LEFT JOIN LATERAL (SELECT channel, plan_id, expires_at FROM subscriptions
+        WHERE user_id=u.id ORDER BY created_at DESC LIMIT 1) s ON true
+      WHERE t.id=$1`,
+      [id],
     );
     if (!result.rowCount) throw new NotFoundException("Ticket not found.");
-    return { ok: true };
+    return { ...result.rows[0], messages: await ticketMessages(this.db, id) };
   }
 
-  private async list(rawPage: unknown, query: string) {
+  @Post("tickets/reply")
+  async replyTickets(@Body() body: unknown) {
+    const { ids, message, close } = parse(
+      z.strictObject({ ids: ticketIds, message: ticketReply, close: z.boolean() }),
+      body,
+    );
+    const result = await this.db.pool.query(
+      `WITH replied AS (
+        UPDATE tickets SET status=$3, last_from_admin=true, user_unread=true, updated_at=now()
+        WHERE id=ANY($1::uuid[]) RETURNING id
+      )
+      INSERT INTO ticket_messages(ticket_id, from_admin, message) SELECT id, true, $2 FROM replied`,
+      [ids, message, close ? "closed" : "open"],
+    );
+    if (!result.rowCount) throw new NotFoundException("Ticket not found.");
+    return { updated: result.rowCount };
+  }
+
+  @Patch("tickets")
+  async setTickets(@Body() body: unknown) {
+    const { ids, status } = parse(
+      z.strictObject({ ids: ticketIds, status: z.enum(["open", "closed"]) }),
+      body,
+    );
+    const result = await this.db.pool.query(
+      "UPDATE tickets SET status=$2 WHERE id=ANY($1::uuid[])",
+      [ids, status],
+    );
+    if (!result.rowCount) throw new NotFoundException("Ticket not found.");
+    return { updated: result.rowCount };
+  }
+
+  private async list(rawPage: unknown, query: string, values: unknown[] = []) {
     const page = parse(pageNumber, rawPage);
-    const result = await this.db.pool.query(`${query} LIMIT $1 OFFSET $2`, [
+    const result = await this.db.pool.query(`${query} LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [
+      ...values,
       pageSize + 1,
       (page - 1) * pageSize,
     ]);
