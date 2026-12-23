@@ -50,11 +50,14 @@ services:
           CMD,
           node,
           -e,
-          "fetch('http://127.0.0.1:8100/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "fetch('http://127.0.0.1:8100/api/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 3
+      start_period: 60s
+    # Restarted when unhealthy by the autoheal container running on this host.
+    labels: { autoheal: "true" }
     init: true
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
@@ -81,6 +84,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    labels: { autoheal: "true", autoheal.stop.timeout: "15" }
     init: true
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
@@ -98,6 +102,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+    labels: { autoheal: "true" }
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     networks: [private]

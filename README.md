@@ -16,7 +16,11 @@ Requires Docker Engine, Docker Compose v2+, Bash, `flock`, Python 3 and internet
 ./run.sh
 ```
 
-This creates the root `.env` if missing with a new random database password, validates Compose, builds all three application images and waits for service health checks. Existing values and database data are preserved. The script adds a random CHANNEL_CACHE_KEY to the root .env if it is missing. A file lock prevents concurrent starts. The first build downloads dependencies; subsequent builds reuse Docker and BuildKit caches. `node_modules` and Rust `target` directories are not copied from the host.
+This creates the root `.env` if missing with a new random database password, validates Compose, builds the backend and frontend and checks the worker build inputs and waits for service health checks. Existing values and database data are preserved. The script adds a random CHANNEL_CACHE_KEY to the root .env if it is missing. A file lock prevents concurrent starts. The first build downloads dependencies; subsequent builds reuse Docker and BuildKit caches. `node_modules` and Rust `target` directories are not copied from the host.
+
+The worker keeps its existing container during normal updates. Changes to `worker/src`, Cargo files, Dockerfile or .dockerignore trigger a build. Only changes to the resulting image layers or runtime configuration trigger replacement. A stopped worker is started again. The ignored `.run.worker` file caches the input checksum and container ID.
+
+Use `./run.sh --restart-worker` to apply worker environment or Compose changes explicitly. This interrupts active connections. Editing mounted proxy lists does not trigger a restart.
 
 Open the website and create your own account. New accounts start with standard access.
 
@@ -221,6 +225,13 @@ Real lists are ignored by Git and excluded from the Docker build context and ima
 ├── docs/                       # Architecture notes and original design reference
 └── backup/                     # Generated private backups; ignored by Git
 ```
+
+## Health checks
+
+- **Containers:** Docker checks every service. `/api/live` covers the API process only; `/api/health` also queries PostgreSQL. `/status` shows the API, database and worker.
+- **Self-healing:** the API, worker and website carry the `autoheal=true` label. An autoheal container already running on the host (here `kickbot_autoheal`) restarts them when they turn unhealthy. Without one, the label does nothing. PostgreSQL is never restarted automatically.
+
+The worker label takes effect after its next replacement, for example `./run.sh --restart-worker`.
 
 ## Data retention
 

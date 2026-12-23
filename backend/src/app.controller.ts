@@ -69,6 +69,10 @@ export async function ticketMessages(db: Database, id: string) {
 @Controller("api")
 export class AppController {
   constructor(private db: Database) {}
+  // Process only: a database outage must not get a working API restarted.
+  @Get("live") live() {
+    return { status: "ok" };
+  }
   @Get("health") async health() {
     await this.db.pool.query("SELECT 1");
     return { status: "ok", service: "kickzilla-api" };

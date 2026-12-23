@@ -12,3 +12,4 @@ worker/proxies/default.txt
 worker/proxies/tokens.txt
 __pycache__/
 *.pyc
+.run.worker

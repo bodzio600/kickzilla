@@ -95,8 +95,8 @@ export function SystemStatus() {
   useEffect(() => {
     const refresh = () =>
       api("/status")
-        .then(setData)
-        .catch((e) => setError(e.message));
+        .then((d) => { setData(d); setError(""); })
+        .catch((e) => { setData({}); setError(e.message); });
     void refresh();
     const t = setInterval(refresh, 15000);
     return () => clearInterval(t);
