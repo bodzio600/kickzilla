@@ -1,3 +1,5 @@
+import "./viewer-settings.css";
+import { SlidersHorizontal, History, ChevronDown, Play, Pause } from "lucide-react";
 import { ChannelPreview } from "./ChannelPreview";
 import { FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -430,7 +432,7 @@ export function ViewerControls({
   return (
     <div className="panel control-panel" id="viewer-controls">
       <div className="panel-heading">
-        <h2>Viewer settings</h2>
+        <h2><SlidersHorizontal size={18} aria-hidden/>Viewer settings</h2>
         <StatusBadge status={sub.status} />
       </div>
       <form onSubmit={save} className="form-stack">
@@ -457,7 +459,7 @@ export function ViewerControls({
               onClick={()=>{setChannel(name);setSaved(false)}}>{name}</button>)}
         </div>}
         {channel.trim().toLowerCase() !== sub.channel && <ChannelPreview channel={channel} lookup/>}
-        <div className="range-label">
+        <div className="target-box"><div className="range-label">
           <label htmlFor="target">Target connections</label>
           <strong>
             {target}
@@ -476,6 +478,7 @@ export function ViewerControls({
           }}
           disabled={expired}
         />
+        </div>
         <div className="form-columns">
           <label>
             Start delay
@@ -517,15 +520,15 @@ export function ViewerControls({
               }}
               disabled={expired}
             >
-              {arrivalStyles.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {arrivalStyles.map(([value, label]) => <option key={value} value={value}>{label.split(":")[0]}</option>)}
               {!arrivalStyles.some(([v]) => v === `${rampStart},${rampEnd}`) && (
                 <option value={`${rampStart},${rampEnd}`}>Custom ({rampStart} / {rampEnd})</option>
               )}
             </select>
           </label>
           <label>
-            Natural fluctuation
-            <input
+            Fluctuation
+            <span className="variation-field"><input aria-label="Natural fluctuation"
               type="number"
               min={0}
               max={20}
@@ -536,9 +539,10 @@ export function ViewerControls({
               }}
               disabled={expired}
             />
-            <small className="muted">% of target wandering (0 = off)</small>
+            <span aria-hidden>%</span></span>
           </label>
         </div>
+        <p className="variation-note">{arrivalStyles.find(([v])=>v===`${rampStart},${rampEnd}`)?.[1].split(": ")[1].replace(/^./, c=>c.toUpperCase()) || "Custom pace"}. {fluctuation ? `Target varies by up to ${fluctuation}%.` : "Fluctuation is off."}</p>
         {error && <Notice error>{error}</Notice>}
         {saved && !dirty && (
           <Notice>
@@ -560,6 +564,7 @@ export function ViewerControls({
             onClick={toggle}
             disabled={busy || expired || (dirty && sub.desired_state!=="running")}
           >
+            {!busy && (sub.desired_state==="running" ? <Pause size={16}/> : <Play size={16}/>)}
             {busy
               ? "Updating…"
               : sub.desired_state === "running"
@@ -570,7 +575,7 @@ export function ViewerControls({
         </div>
       </form>
       <details className="versions">
-        <summary>Settings history · {versions.length}</summary>
+        <summary><History size={16}/> Settings history <span>{versions.length}</span><ChevronDown size={16}/></summary>
         {historyError ? <p>History unavailable.</p> : !versions.length && <p>Previous settings appear here after you save a change.</p>}
         {versions.map(v=><div key={v.id}>
           <div><b>{v.channel}</b> · {v.target_viewers} target

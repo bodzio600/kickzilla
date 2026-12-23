@@ -9,7 +9,7 @@ const sub = {
   desired_state:"running",status:"ramping",active_viewers:68,
   session_started_at:new Date(Date.now()-4520000).toISOString(),
   runtime_at:new Date().toISOString(),expires_at:new Date(Date.now()+86400000).toISOString(),
-  start_delay_seconds:0,ramp_seconds:600
+  start_delay_seconds:0,ramp_seconds:600,ramp_start_percent:50,ramp_end_percent:50,fluctuation_percent:5
 };
 const worker = {online:true};
 const profile = {
@@ -28,7 +28,7 @@ const profile = {
       const routes = {
         "/api/auth/me":user,
         "/api/plans":{plans:[]},
-        "/api/dashboard":{user,subscriptions:[sub],events:[],worker},
+        "/api/dashboard":{user,support:{unread:0},subscriptions:[sub],events:[],worker},
         "/api/kick/demo":profile
       };
       return route.fulfill({json:routes[new URL(route.request().url()).pathname]||[]});
@@ -46,6 +46,15 @@ const profile = {
       }
     };
     await page.goto(base+"/dashboard/viewers");
+    const settings = page.locator("#viewer-controls");
+    for (const width of [1440,1024,390,320]) {
+      await page.setViewportSize({width,height:950});
+      await settings.waitFor();
+      await settings.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+      assert.ok(await settings.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+      if(output) await settings.screenshot({path:output+"/settings-"+width+".png"});
+    }
+    await page.setViewportSize({width:1440,height:950});
     await panel.getByText("68%").waitFor();
     assert.match(await panel.locator(".session-time strong").innerText(),/^01:15:/);
     const toggle=panel.getByRole("switch");

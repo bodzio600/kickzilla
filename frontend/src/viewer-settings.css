@@ -1,0 +1,53 @@
+#viewer-controls {
+  container-type:inline-size;
+  min-width:0;
+  padding:clamp(16px,1.6vw,24px);
+  background:linear-gradient(155deg,#191e1b,#131614 45%);
+  border:1px solid #323a35;
+  border-radius:20px;
+  box-shadow:0 12px 32px #0002;
+}
+#viewer-controls .panel-heading {
+  padding-bottom:17px;
+  margin-bottom:18px;
+  border-bottom:1px solid #ffffff14;
+  flex-wrap:wrap;
+  gap:10px;
+}
+#viewer-controls h2, #viewer-controls summary {display:flex;align-items:center;gap:10px}
+#viewer-controls h2 svg {color:var(--green)}
+#viewer-controls .form-stack {gap:16px}
+#viewer-controls label {color:#dae1dc;font-size:13px;font-weight:500;gap:8px;min-width:0}
+#viewer-controls .channel-input, #viewer-controls select, #viewer-controls input[type=number] {
+  background:#0e110f;
+  border:1px solid #39423c;
+  border-radius:10px;
+  min-height:44px;
+  min-width:0;
+  width:100%;
+  color:#f1f5f2;
+  font-size:14px;font-weight:500;
+}
+#viewer-controls .channel-input span {font-size:14px;color:#99a69d}
+#viewer-controls .channel-input input {min-width:0;font-size:14px}
+#viewer-controls .channel-input:focus-within {border-color:var(--green)}
+#viewer-controls .target-box {background:#ffffff05;border:1px solid #ffffff10;border-radius:12px;padding:13px 14px 6px}
+#viewer-controls .range-label {align-items:center;gap:6px;flex-wrap:wrap}
+#viewer-controls .range-label strong {font-variant-numeric:tabular-nums;font-size:19px}
+#viewer-controls .range-label span {font-size:13px;font-weight:400}
+#viewer-controls input[type=range] {display:block;width:100%;height:32px;margin:3px 0;cursor:pointer}
+#viewer-controls .form-columns {gap:14px}
+#viewer-controls .variation-field {position:relative}
+#viewer-controls .variation-field span {position:absolute;right:13px;top:50%;transform:translateY(-50%);color:#acbab0;pointer-events:none}
+#viewer-controls input[type=number] {padding:10px 32px 10px 12px}
+#viewer-controls .variation-note {font-size:13px;line-height:1.55;color:#abb8af;margin:-6px 0 0}
+#viewer-controls .button {min-height:44px;font-size:14px}
+#viewer-controls summary {list-style:none;font-size:14px;min-height:44px}
+#viewer-controls summary::-webkit-details-marker {display:none}
+#viewer-controls summary span {font-size:12px;background:#ffffff0d;border-radius:99px;padding:2px 8px}
+#viewer-controls summary svg:last-child {margin-left:auto}
+#viewer-controls details[open] summary svg:last-child {transform:rotate(180deg)}
+@container (max-width:295px) {
+  #viewer-controls .form-columns {grid-template-columns:1fr}
+  #viewer-controls .versions>div {flex-wrap:wrap}
+}
