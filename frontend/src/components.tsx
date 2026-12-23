@@ -1,5 +1,5 @@
 import { ChannelPreview } from "./ChannelPreview";
-import { FormEvent, useEffect, useId, useState } from "react";
+import { FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowUpRight,
@@ -193,34 +193,100 @@ const arrivalStyles = [
   ["100,100", "Fast: quick bursts at start and end"],
 ] as const;
 
-export function ViewerChart({ samples }: { samples: Sample[] }) {
+const periods = [[15,"15m"],[60,"1h"],[360,"6h"],[720,"12h"],[1440,"24h"],[2880,"48h"],[4320,"72h"]] as const;
+const dayLabel = new Intl.DateTimeFormat(undefined,{day:"numeric",month:"short"});
+const timeLabel = new Intl.DateTimeFormat(undefined,{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+
+export function ViewerChart({ subscriptionId }: { subscriptionId: string }) {
   const id = useId();
-  const [minutes, setMinutes] = useState(0);
+  const [samples, setSamples] = useState<Sample[]>([]);
+  const [error, setError] = useState(false);
+  const [minutes, setMinutes] = useState(4320);
+  const [day, setDay] = useState("");
+  const [metric, setMetric] = useState("both");
   const [cursor, setCursor] = useState<number | null>(null);
-  const end = Date.parse(samples.at(-1)?.created_at || "");
-  const rows = minutes ? samples.filter(s => Date.parse(s.created_at) >= end - minutes * 60000) : samples;
-  const times = rows.map(s => Date.parse(s.created_at));
-  const span = end - times[0];
-  const format = (t: number) => new Date(t).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", hour12:false});
-  const lines = series.map(line => {
-    const values = rows.map(s => s[line.key]);
-    const valid = values.filter((v): v is number => v !== null);
-    return {...line, values, peak:valid.length ? Math.max(...valid) : null,
-      avg: valid.length ? Math.round(valid.reduce((a,b)=>a+b,0)/valid.length) : null};
-  });
-  const peak = Math.max(1,...lines.map(l=>l.peak ?? 0));
-  const unit = 10 ** Math.floor(Math.log10(peak));
-  const max = 4 * Math.ceil(Math.ceil(peak * 5 / unit) * unit / 20);
+
+  useEffect(() => {
+    let stopped = false;
+    let timer: number;
+    let cached: Sample[] = [];
+    async function poll() {
+      if (!document.hidden) {
+        try {
+          // Re-fetch the last timestamp because PostgreSQL has sub-millisecond precision.
+          const since = cached.at(-1)?.created_at;
+          const query = since ? "?since="+encodeURIComponent(since) : "";
+          const latest = await api<Sample[]>("/subscriptions/"+subscriptionId+"/samples"+query);
+          if (stopped) return;
+          const cutoff = Date.now() - 72*3600000;
+          const next = cached.filter(s => Date.parse(s.created_at)>=cutoff && s.created_at!==since).concat(latest);
+          if (next.length!==cached.length || next.at(-1)?.created_at!==since) {
+            cached = next;
+            setSamples(next);
+          }
+          setError(false);
+        } catch {
+          if (!stopped) setError(true);
+        }
+      }
+      if (!stopped) timer = window.setTimeout(poll, 15000);
+    }
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [subscriptionId]);
+
+  const days = useMemo(() => {
+    const dates = new Set<string>();
+    for (const sample of samples) dates.add(dayLabel.format(Date.parse(sample.created_at)));
+    return Array.from(dates).reverse();
+  }, [samples]);
+  const selectedDay = days.includes(day) ? day : "";
+  const {rows,times,span,lines,max} = useMemo(() => {
+    const end = Date.parse(samples.at(-1)?.created_at || "");
+    const rows = samples.filter(s => selectedDay
+      ? dayLabel.format(Date.parse(s.created_at))===selectedDay
+      : Date.parse(s.created_at) >= end - minutes*60000);
+    const times = rows.map(s => Date.parse(s.created_at));
+    const span = times[times.length-1] - times[0];
+    const visible = series.filter(l=>metric==="both" || l.key===metric).map(line => {
+      const values = rows.map(s => s[line.key]);
+      const valid = values.filter((v): v is number => v !== null);
+      return {...line, values, peak:valid.length ? Math.max(...valid) : null,
+        avg: valid.length ? Math.round(valid.reduce((a,b)=>a+b,0)/valid.length) : null};
+    });
+    const peak = Math.max(1,...visible.map(l=>l.peak ?? 0));
+    const unit = 10 ** Math.floor(Math.log10(peak));
+    const max = 4 * Math.ceil(Math.ceil(peak * 5 / unit) * unit / 20);
+    const lines = visible.map(line=>{
+      const d = chartPath(line.values,times,max);
+      const area = d.split("M ").filter(Boolean).map(part=>"M "+part+"V 100 H "+part.split(" ")[0]+" Z").join(" ");
+      return {...line,d,area};
+    });
+    return {rows,times,span,lines,max};
+  }, [samples, selectedDay, minutes, metric]);
+  const format = (t:number) => dayLabel.format(t)+" "+timeLabel.format(t);
   const index = cursor === null ? -1 : Math.min(cursor,times.length-1);
   const x = span ? 100*(times[index]-times[0])/span : 50;
   return <section className="panel timeline">
     <header>
       <h2>Viewer activity</h2>
       <div role="group" aria-label="Period ending at last sample">
-        {[15,60,0].map(m=><button key={m} aria-pressed={minutes===m}
-          onClick={()=>{setMinutes(m);setCursor(null)}}>{m===15?"15m":m?"1h":"All"}</button>)}
+        {periods.map(([m,label])=><button key={m} aria-pressed={!selectedDay && minutes===m}
+          onClick={()=>{setMinutes(m);setDay("");setCursor(null)}}>{label}</button>)}
       </div>
     </header>
+    <div className="activity-filters">
+      <select aria-label="Activity day" value={selectedDay} onChange={e=>{setDay(e.target.value);setCursor(null)}}>
+        <option value="">All days</option>
+        {days.map(d=><option key={d}>{d}</option>)}
+      </select>
+      <select aria-label="Activity metric" value={metric} onChange={e=>{setMetric(e.target.value);setCursor(null)}}>
+        <option value="both">Both metrics</option>
+        {series.map(l=><option key={l.key} value={l.key}>{l.name}</option>)}
+      </select>
+      {times.length>0 && <span>{format(times[0])} – {format(times.at(-1)!)}</span>}
+    </div>
+    {error && <span role="alert">Couldn’t refresh activity. Retrying…</span>}
     {!rows.length ? <p className="chart-no-readings">Activity will appear after the first reading.</p> : <>
       <div className="series-key">{lines.map(l=><div key={l.key}>
         <strong><i style={{background:l.color}}/>{l.name}</strong>
@@ -240,25 +306,24 @@ export function ViewerChart({ samples }: { samples: Sample[] }) {
         onPointerMove={inspect} onPointerDown={inspect}>
         {[0,1,2,3,4].map(n=><div key={n} className="guide" style={{top:n*25+"%"}}><span>{max*(4-n)/4}</span></div>)}
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
-          {lines.map(({values,color,key})=>{
-            const d=chartPath(values,times,max);
+          {lines.map(({d,area,color,key})=>{
             return <g key={key}>
               <linearGradient id={id+key} x2="0" y2="1">
                 <stop stopColor={color} stopOpacity=".25"/><stop offset="1" stopColor={color} stopOpacity=".01"/>
               </linearGradient>
               <path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/>
-              <path d={d.split("M ").filter(Boolean).map(part=>"M "+part+"V 100 H "+part.split(" ")[0]+" Z").join(" ")} fill={`url(#${id+key})`}/>
+              <path d={area} fill={`url(#${id+key})`}/>
             </g>
           })}
         </svg>
         {index>=0 && <div className="hair" style={{left:x+"%"}}>
           <div className="readout" style={x>50?{right:5}:{left:5}}>
-            {new Date(times[index]).toLocaleTimeString()}
+            {dayLabel.format(times[index])+" "+new Date(times[index]).toLocaleTimeString()}
             {lines.map(l=><div key={l.key} style={{color:l.color}}>{l.key==="active_viewers"?"Sessions":"Kick"} · {l.values[index]??"—"}</div>)}
           </div>
         </div>}
       </div>
-      <div className="ticks">{(span>=240000?[0,.25,.5,.75,1]:span>=60000?[0,1]:[0]).map(f=><span key={f}>{format(times[0]+span*f)}</span>)}</div>
+      <div className="ticks">{(span>=240000?[0,.25,.5,.75,1]:span>=60000?[0,1]:[0]).map(f=><span key={f}>{dayLabel.format(times[0]+span*f)}<br/>{timeLabel.format(times[0]+span*f)}</span>)}</div>
     </>}
   </section>;
   function inspect(e: React.PointerEvent<HTMLDivElement>) {

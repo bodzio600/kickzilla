@@ -80,6 +80,13 @@ fn desired_connections(level: f64, drift: f64, target: usize) -> usize {
     (level + drift * target as f64).round().max(0.0) as usize
 }
 
+/// Level for one ramp segment: interpolate from `from` to `to` along the arrival
+/// curve. Re-anchoring on every target change makes the crowd grow (or shrink)
+/// from where it is now instead of jumping straight to the new target.
+fn ramp_level(from: f64, to: f64, start: f64, end: f64, k: f64) -> f64 {
+    from + (to - from) * ramp_curve(start, end, k)
+}
+
 /// One random-walk step of the fluctuation, expressed as a fraction of the
 /// target (see `desired_connections`). The value never leaves
 /// `[-amplitude, amplitude]`; amplitude 0 disables it. ponytail: xorshift PRNG
@@ -171,12 +178,21 @@ async fn channel_info(
     channel: &str,
     settings: WorkerSettings,
 ) -> Result<(i64, Option<i64>, Option<i32>)> {
-    // Channel lookups go over the direct internet. Proxies are reserved for the
-    // viewer connection (token + watching WebSocket) in `connection`.
-    let url = format!("{}/api/v2/channels/{}", http_base(), channel);
+    // Use the dashboard's single-flight cache for Kick. Custom providers
+    // (including the test server) stay isolated and never receive the key.
+    let base = http_base();
+    let key = env::var("CHANNEL_CACHE_KEY").ok()
+        .filter(|key| !key.is_empty() && base.trim_end_matches('/') == "https://kick.com");
     let http = curl::client(None, settings.provider_timeout)
         .context("Could not initialize HTTP client.")?;
-    let response = match curl::send(http.get(url.as_str()), false).await {
+    let request = match key {
+        Some(key) => http.get(format!(
+            "http://backend:8100/api/internal/channel/{}?interval={}",
+            channel, settings.channel_check_interval.as_secs()
+        )).header("x-channel-cache-key", key),
+        None => http.get(format!("{}/api/v2/channels/{}", base, channel)),
+    };
+    let response = match curl::send(request, false).await {
         Ok(response) => response,
         Err(AttemptError::Retry(error) | AttemptError::Stop(error)) => return Err(error),
     };
@@ -361,7 +377,10 @@ async fn run_job(
     let mut last_error = String::new();
     let mut next_check = Instant::now();
     let mut start_at: Option<Instant> = None;
-    let mut ramp_begin = Instant::now(); // when the ramp window opened
+    let mut ramp_begin = Instant::now(); // when the current ramp segment opened
+    let mut ramp_from = 0.0f64; // level when the current segment began
+    let mut ramp_target = 0usize; // target for the current segment
+    let mut level = 0.0f64; // last computed connection level
     let mut drift = 0.0f64; // fluctuation as a fraction of the target
     let mut offline_checks = 0u32; // consecutive "not live" answers
     let mut rng = (0x2545F4914F6CDD1Du64 ^ identity.id.as_u128() as u64) | 1;
@@ -388,6 +407,9 @@ async fn run_job(
                             if last_stream != Some(stream_id) {
                                 tasks.abort_all();
                                 drift = 0.0;
+                                level = 0.0;
+                                ramp_from = 0.0;
+                                ramp_target = config_rx.borrow().target.max(0) as usize;
                                 last_stream = Some(stream_id);
                                 current = Some((channel_id, stream_id));
                                 let delay = config_rx.borrow().delay.max(0) as u64;
@@ -410,6 +432,9 @@ async fn run_job(
                             last_stream = None;
                             start_at = None;
                             drift = 0.0;
+                            level = 0.0;
+                            ramp_from = 0.0;
+                            ramp_target = 0;
                             *runtime.status.lock().await = "waiting_for_live".into();
                             *runtime.error.lock().await = None;
                         }
@@ -444,25 +469,33 @@ async fn run_job(
                 }
             }
             if start_at.is_none() {
-                // Ramp: `target` connections spread over `ramp` seconds along a
-                // smoothstep curve, so viewers trickle in slowly at first and
-                // again near the end (ramp <= 0 reaches the target at once).
+                // Ramp: connections move from `ramp_from` toward `ramp_target`
+                // over `ramp` seconds along the arrival curve, so viewers
+                // trickle in slowly at first and again near the end. A target
+                // change re-anchors the segment at the current level, so growth
+                // stays gradual instead of jumping to the new target at once.
                 // The whole time the level wanders by the subscription's
                 // fluctuation percent so the chart never sits flat.
+                if target != ramp_target {
+                    ramp_from = level;
+                    ramp_target = target;
+                    ramp_begin = Instant::now();
+                }
                 let elapsed = Instant::now().saturating_duration_since(ramp_begin).as_secs_f64();
                 let k = if ramp <= 0.0 {
                     1.0
                 } else {
                     (elapsed / ramp).min(1.0)
                 };
-                let curve = ramp_curve(
+                level = ramp_level(
+                    ramp_from,
+                    ramp_target as f64,
                     requested.ramp_start as f64 / 100.0,
                     requested.ramp_end as f64 / 100.0,
                     k,
                 );
-                let level = curve * target as f64;
                 drift = fluctuate(&mut rng, drift, requested.fluctuation as f64 / 100.0);
-                let desired = desired_connections(level, drift, target);
+                let desired = desired_connections(level, drift, ramp_target);
                 while tasks.len() < desired {
                     spawn_connection(
                         &mut tasks,
@@ -568,9 +601,14 @@ async fn main() -> Result<()> {
           }
           for (id,job) in &jobs {let count=job.runtime.count.load(Ordering::Relaxed);let observed=job.runtime.observed.load(Ordering::Relaxed);let observed=if observed<0{None}else{Some(observed)};let mut status=job.runtime.status.lock().await.clone();let error=job.runtime.error.lock().await.clone();if count==0&&error.is_some()&&status=="ramping"{status="connection_error".into();}else if count>=job.config.target {status="running".into();}let live=*job.runtime.live.lock().await;
            db.execute("UPDATE subscriptions SET active_viewers=$1,observed_viewers=$2,status=$3,last_error=$4,stream_live=$5,runtime_at=now() WHERE id=$6",&[&count,&observed,&status,&error,&live,&id]).await?;
-           if iteration%5==0{db.execute("INSERT INTO viewer_samples(subscription_id,active_viewers,observed_viewers) VALUES($1,$2,$3)",&[&id,&count,&observed]).await?;}
+           if iteration%5==0{db.execute("INSERT INTO viewer_samples(subscription_id,active_viewers,observed_viewers,channel) VALUES($1,$2,$3,$4)",&[&id,&count,&observed,&job.config.channel]).await?;}
           }
-          if iteration%1200==0 {db.execute("DELETE FROM viewer_samples WHERE created_at<now()-interval '30 days'",&[]).await?;db.execute("DELETE FROM events WHERE created_at<now()-interval '30 days'",&[]).await?;db.execute("DELETE FROM sessions WHERE expires_at<now()",&[]).await?;}
+          // Drain old samples in bounded transactions, including when no jobs run.
+          db.execute("DELETE FROM viewer_samples WHERE id IN (
+              SELECT id FROM viewer_samples WHERE created_at < now() - interval '72 hours'
+              ORDER BY created_at LIMIT 5000 FOR UPDATE SKIP LOCKED
+          )", &[]).await?;
+          if iteration%1200==0 {db.execute("DELETE FROM events WHERE created_at<now()-interval '30 days'",&[]).await?;db.execute("DELETE FROM sessions WHERE expires_at<now()",&[]).await?;}
           iteration+=1;
          }
         }
@@ -617,6 +655,16 @@ mod tests {
         let slow = (ramp_curve(0.0, 0.0, 1.0) - ramp_curve(0.0, 0.0, 0.99)) / 0.01;
         let fast = (ramp_curve(0.0, 1.0, 1.0) - ramp_curve(0.0, 1.0, 0.99)) / 0.01;
         assert!(fast > slow, "fast end must steepen the approach ({fast} vs {slow})");
+    }
+
+    #[test]
+    fn target_change_ramps_from_the_current_level() {
+        // A jump from 20 to 100 with a steady curve reaches 60 halfway, never 100.
+        assert!((ramp_level(20.0, 100.0, 0.5, 0.5, 0.5) - 60.0).abs() < 1e-9);
+        assert_eq!(ramp_level(20.0, 100.0, 0.5, 0.5, 0.0), 20.0);
+        assert!((ramp_level(20.0, 100.0, 0.5, 0.5, 1.0) - 100.0).abs() < 1e-9);
+        // Shrinking also eases down from the current level rather than dropping.
+        assert!((ramp_level(100.0, 20.0, 0.5, 0.5, 0.5) - 60.0).abs() < 1e-9);
     }
 
     #[test]

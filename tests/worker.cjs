@@ -135,7 +135,22 @@ async function sub() {
     await waitFor(async () => (await sub()).status === "waiting_for_live", "live settings reload", 18000);
     await fetch("http://mock:8080/online");
     await waitFor(async () => (await sub()).active_viewers === 2, "resume after settings reload");
-    await request("/subscriptions/" + id, "PATCH", { targetViewers: 1 });
+    // A raised target ramps up gradually from the current count, never jumping.
+    await request("/subscriptions/" + id, "PATCH", {
+      targetViewers: 6,
+      rampSeconds: 12,
+    });
+    await new Promise((r) => setTimeout(r, 4000));
+    const growing = (await sub()).active_viewers;
+    assert.ok(
+      growing >= 2 && growing < 6,
+      `target grew gradually instead of jumping (was ${growing})`,
+    );
+    await waitFor(async () => (await sub()).active_viewers === 6, "ramped to the new target");
+    await request("/subscriptions/" + id, "PATCH", {
+      targetViewers: 1,
+      rampSeconds: 0,
+    });
     await waitFor(async () => (await sub()).active_viewers === 1, "scale down");
     await fetch("http://mock:8080/offline");
     await waitFor(

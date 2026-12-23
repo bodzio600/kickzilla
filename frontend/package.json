@@ -9,10 +9,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "hls.js": "^1.7.5",
+    "lucide-react": "^0.468.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-router-dom": "^7.10.0",
-    "lucide-react": "^0.468.0"
+    "react-router-dom": "^7.10.0"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",

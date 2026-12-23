@@ -16,7 +16,7 @@ Requires Docker Engine, Docker Compose v2+, Bash, `flock`, Python 3 and internet
 ./run.sh
 ```
 
-This creates missing `.env` files with a new random database password, validates Compose, builds all three application images and waits for service health checks. Existing environment files and database data are preserved. A file lock prevents concurrent starts. The first build downloads dependencies; subsequent builds reuse Docker and BuildKit caches. `node_modules` and Rust `target` directories are not copied from the host.
+This creates missing `.env` files with a new random database password, validates Compose, builds all three application images and waits for service health checks. Existing values and database data are preserved. The script adds a random CHANNEL_CACHE_KEY to the root .env if it is missing. A file lock prevents concurrent starts. The first build downloads dependencies; subsequent builds reuse Docker and BuildKit caches. `node_modules` and Rust `target` directories are not copied from the host.
 
 Open the website and create your own account. New accounts start with standard access.
 
@@ -104,6 +104,23 @@ Use the signing secret printed by that listener. For live operation configure a 
 
 The cart holds one prepaid plan. A successful live payment replaces the trial and grants a paused plan. Test payments only create test history. No automatic renewals or automated refunds. Run the offline checkout test with docker compose exec -T backend node < tests/billing.cjs.
 
+### Kick channel cache
+
+The dashboard, Channel Checker and the default worker share one profile lookup per normalized channel. Concurrent requests for the same Kick resource share the pending response. Data refreshes on demand.
+
+| Resource | Freshness | Storage |
+| --- | --- | --- |
+| Basic profile | 24 hours | API memory |
+| Live dashboard and Checker profile | 60 seconds | Same profile entry |
+| Active worker | Configured channel check interval, with 500 ms scheduling tolerance | Same profile entry, no stale fallback |
+| Top clips | 24 hours | API memory and PostgreSQL |
+| Recent broadcasts | 6 hours | API memory and PostgreSQL |
+| Missing channel | 10 minutes | API memory |
+
+An upstream outage allows a marked cached profile for up to 5 minutes total age in live views or 48 hours for basic previews. The API waits 30 seconds before another attempt on a failed profile and 5 minutes for failed media requests. HTTP 429 pauses upstream requests according to Retry-After, with a one-minute default. Expired media rows are removed on startup and hourly. Video streams and playback segments are outside this cache.
+
+The worker uses a private API route authenticated with CHANNEL_CACHE_KEY for the default Kick host. Custom KICK_HTTP_BASE providers use direct lookups. Run `cd backend && npm run build && cd .. && node --test tests/channel-checker.cjs` to check caching with mocked responses.
+
 ### Viewer engine and provider access
 
 The worker is implemented in Rust; it is not the Python application wrapped in a container. It follows the original subscription lifecycle: desired state in PostgreSQL, online checks, delayed/ramped connections, channel handshakes, heartbeats, reconnects and independent worker reporting. Backend restarts do not control or kill its sessions.
@@ -116,7 +133,7 @@ The new engine uses ordinary HTTPS and WebSocket clients. It supports configured
 
 The existing proxy lists were copied from the old application's `backend/proxies/` into:
 
-- `worker/proxies/default.txt`: channel API requests and the fallback connection list.
+- `worker/proxies/default.txt`: fallback connection list. Profile lookups use the API cache.
 - `worker/proxies/tokens.txt`: token and WebSocket connections; falls back to `default.txt` when empty.
 
 Each token request and its WebSocket use the same selected proxy. Starting entries rotate in file order. On a connection failure, the worker tries the next entry up to the configured attempt limit, using each route at most once per operation. Provider HTTP errors such as 403 and 429 are reported directly. Supported forms are `http://user:password@host:port`, `https://user:password@host:port`, `socks5://user:password@host:port` and `socks5h://user:password@host:port`. A URL without a scheme uses HTTP. `localhost` explicitly selects a direct connection. Blank lines and `#` comments are ignored.

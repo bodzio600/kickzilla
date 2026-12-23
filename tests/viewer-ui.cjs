@@ -38,12 +38,15 @@ const base = process.env.TEST_URL || "http://127.0.0.1:3100";
     await page.getByRole("button",{name:"Save settings"}).click();
     await page.getByText("Settings saved.",{exact:false}).waitFor();
     const end=Date.now();
-    const samples=Array.from({length:720},(_,i)=>({
-      created_at:new Date(end-(719-i)*15000).toISOString(),
+    const samples=Array.from({length:17280},(_,i)=>({
+      created_at:new Date(end-(17279-i)*15000).toISOString(),
       active_viewers:24+Math.round(2*Math.sin(i/23)+Math.sin(i/5)),
       observed_viewers:i<10?100:i>300&&i<318?null:Math.round(51+12*Math.sin(i/56)+6*Math.cos(i/17)+2*Math.cos(i/3)),
     }));
-    await page.route("**/samples",route=>route.fulfill({json:samples}));
+    await page.route("**/samples*",route=>{
+      const since=new URL(route.request().url()).searchParams.get("since");
+      return route.fulfill({json:since?samples.filter(s=>s.created_at>=since):samples});
+    });
     await page.reload();
     await page.getByRole("button",{name:"Start engine"}).waitFor();
     for(const [label,value] of [["Target connections","10"],["Start delay","180"],["Connection ramp","1200"]])
@@ -61,6 +64,8 @@ const base = process.env.TEST_URL || "http://127.0.0.1:3100";
     await page.locator(".page-heading").getByRole("link",{name:"Overview"}).click();
     const plot=page.locator(".trace");
     await plot.waitFor();
+    assert.equal(await page.getByRole("button",{name:/Change channel/}).count(),0);
+    await page.locator(".stats-grid").getByText("Kick viewers").waitFor();
     assert.equal(await page.locator("#viewer-controls").count(),0);
     for(const width of [1440,1100,390,320]){
       await page.setViewportSize({width,height:900});
@@ -68,10 +73,15 @@ const base = process.env.TEST_URL || "http://127.0.0.1:3100";
       await page.waitForTimeout(500);
       await page.screenshot({path:"/tmp/overview"+width+".png"});
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      for(const [name,count] of [["15m",60],["1h",240],["All",719]]){
+      for(const [name,count] of [["15m",60],["1h",240],["6h",1440],["12h",2880],["24h",5760],["48h",11520],["72h",17279]]){
         await page.locator(".timeline").getByRole("button",{name,exact:true}).click();
         assert.equal(await plot.getAttribute("aria-valuemax"),String(count));
       }
+      await page.getByLabel("Activity day").selectOption({index:2});
+      assert.equal(await plot.getAttribute("aria-valuemax"),"5759");
+      await page.getByLabel("Activity metric").selectOption("observed_viewers");
+      assert.equal(await page.locator(".series-key strong").innerText(),"Kick viewers");
+      await page.getByLabel("Activity metric").selectOption("both");
       await plot.hover();
       await page.locator(".readout").waitFor();
       await plot.press("ArrowRight");

@@ -3,7 +3,8 @@ import { NestFactory } from "@nestjs/core";
 import { Module } from "@nestjs/common";
 import { Billing } from "./billing";
 import { raw, json, Request, Response, NextFunction } from "express";
-import { rateLimit } from "express-rate-limit";
+import { isIP } from "node:net";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { Database } from "./database";
 import { AdminGuard, SessionGuard } from "./auth";
 import { AppController } from "./app.controller";
@@ -39,6 +40,8 @@ async function main() {
     rateLimit({
       windowMs: 60000,
       limit: 300,
+      skip: req => req.path.startsWith("/internal/channel/") && !!process.env.CHANNEL_CACHE_KEY &&
+        req.get("x-channel-cache-key") === process.env.CHANNEL_CACHE_KEY,
       standardHeaders: "draft-8",
       legacyHeaders: false,
     }),
@@ -55,6 +58,21 @@ async function main() {
       message: {
         message: "Too many authentication requests. Try again later.",
       },
+    }),
+  );
+  app.use(
+    "/api/channel-checker",
+    rateLimit({
+      windowMs: 60000,
+      limit: 10,
+      standardHeaders: "draft-8",
+      legacyHeaders: false,
+      // Our nginx overwrites X-Real-IP. The API port is loopback-only.
+      keyGenerator: (req) => {
+        const ip = req.get("X-Real-IP");
+        return ipKeyGenerator(ip && isIP(ip) ? ip : req.ip || req.socket.remoteAddress!);
+      },
+      message: { message: "Too many channel checks. Try again in a minute." },
     }),
   );
   app.enableShutdownHooks();

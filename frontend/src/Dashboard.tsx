@@ -1,12 +1,14 @@
+import { ActivityList } from "./ActivityList";
+import { ChannelChecker } from "./ChannelChecker";
+import { channelName, checkerLink, checkerPath } from "./checkerPath";
 import { Monitor, StreamNotice, useChannelWatch } from "./ChannelWatch";
-import { ChannelPreview, ChannelCard } from "./ChannelPreview";
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { Link, Navigate, NavLink, useLocation, useSearchParams } from "react-router-dom";
+import { ChannelPreview, ChannelCard, ChannelResult } from "./ChannelPreview";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { Link, Navigate, NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Activity,
 
   ArrowRight,
-  ArrowDownToLine,
   ArrowUpRight,
   CircleHelp,
   CreditCard,
@@ -14,15 +16,14 @@ import {
   Eye,
   LayoutDashboard,
   LogOut,
-  Menu, Search,
+  Menu, Search, ScanSearch,
   Radio,
   Settings,
   Shield,
-  Terminal,
   X,
   Zap,
 } from "lucide-react";
-import { api, DashboardData, Event, Plan, Sample, User } from "./api";
+import { api, DashboardData, Plan, User } from "./api";
 import { AdminPanel } from "./AdminPanel";
 import {
   Brand,
@@ -35,18 +36,12 @@ import {
 const navItems = [
   ["/dashboard", "Overview", LayoutDashboard],
   ["/dashboard/viewers", "Viewer engine", Eye],
+  [checkerPath, "Channel Checker", ScanSearch],
   ["/dashboard/activity", "Activity log", Activity],
   ["/dashboard/billing", "Plans & billing", CreditCard],
   ["/dashboard/support", "Support", CircleHelp],
   ["/dashboard/settings", "Settings", Settings],
 ] as const;
-function time(value: string) {
-  return new Date(value).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
 export function Dashboard({
   user,
   plans,
@@ -60,7 +55,6 @@ export function Dashboard({
 }) {
   const [data, setData] = useState<DashboardData>(),
     [error, setError] = useState(""),
-    [history, setHistory] = useState<{ id: string; samples: Sample[] }>(),
     [mobile, setMobile] = useState(false);
   const location = useLocation();
   const tab = location.pathname.split("/")[2] || "overview";
@@ -69,13 +63,6 @@ export function Dashboard({
       const d = await api<DashboardData>("/dashboard");
       setData(d);
       setError("");
-      const current = d.subscriptions[0];
-      if (current && tab==="overview") {
-        const samples = await api<Sample[]>(`/subscriptions/${current.id}/samples`);
-        setHistory({ id: current.id, samples });
-      } else {
-        setHistory(undefined);
-      }
     } catch (e) {
       setError((e as Error).message);
     }
@@ -108,15 +95,23 @@ export function Dashboard({
     }
   }
   const sub = data?.subscriptions[0];
-  const watch = useChannelWatch(sub);
+  const watch = useChannelWatch(sub, tab === "viewers" || tab === "overview");
+  const online = sub?.desired_state === "running" ? sub.observed_viewers : null;
+  const viewers = online ?? (watch.error || watch.profile?.stale ? null : watch.profile?.stream?.viewers);
   if (tab==="overview" && location.hash==="#viewer-controls") return <Navigate to="/dashboard/viewers" replace/>;
-  const samples = history && history.id === sub?.id ? history.samples : [];
   const plan =
     sub?.plan_id === "trial"
       ? "Free trial"
       : plans.find((p) => p.id === sub?.plan_id)?.name || "No plan yet";
   return (
     <div className="dashboard-shell">
+      {tab === "viewers" && watch.profile?.banner && (
+        <div
+          className="dashboard-bg"
+          aria-hidden="true"
+          style={{backgroundImage:`linear-gradient(180deg,#0b100de6,#0b100d4d 32%,#0b100d4d 68%,#0b100de6),url("${watch.profile.banner}")`}}
+        />
+      )}
       <aside className={"sidebar " + (mobile ? "mobile-open" : "")}>
         <div className="sidebar-top">
           <Brand />
@@ -138,7 +133,7 @@ export function Dashboard({
         </div>
         <span className="nav-label">CONTROL ROOM</span>
         <nav>
-          {navItems.slice(0, 3).map(([to, label, Icon]) => (
+          {navItems.slice(0, 4).map(([to, label, Icon]) => (
             <NavLink end={to === "/dashboard"} key={to} to={to}>
               <Icon size={18} />
               {label}
@@ -148,7 +143,7 @@ export function Dashboard({
         </nav>
         <span className="nav-label">YOUR WORKSPACE</span>
         <nav>
-          {navItems.slice(3).map(([to, label, Icon]) => (
+          {navItems.slice(4).map(([to, label, Icon]) => (
             <NavLink key={to} to={to}>
               <Icon size={18} />
               {label}
@@ -190,8 +185,8 @@ export function Dashboard({
         </div>
       </aside>
       <nav className="dock" aria-label="Quick navigation">
-        {navItems.slice(0,4).map(([to,label,Icon],i) =>
-          <NavLink key={to} to={to} end={i===0} aria-label={label}><Icon size={19}/>{["Home","Viewers","Activity","Billing"][i]}</NavLink>)}
+        {navItems.slice(0,5).map(([to,label,Icon],i) =>
+          <NavLink key={to} to={to} end={i===0} aria-label={label}><Icon size={19}/>{["Home","Viewers","Checker","Activity","Billing"][i]}</NavLink>)}
         <button onClick={()=>setMobile(true)}><Menu size={19}/>More</button>
       </nav>
       {mobile && (
@@ -256,7 +251,6 @@ export function Dashboard({
                   </div>
                   {sub ? (
                     <>
-                  <ChannelCard slug={sub.channel} data={watch.profile} error={watch.error} />
                   <div className="stats-grid">
                     <Metric
                       label="Connected sessions"
@@ -267,9 +261,9 @@ export function Dashboard({
                     />
                     <Metric
                       label="Kick viewers"
-                      value={sub.observed_viewers?.toLocaleString() ?? "—"}
+                      value={viewers?.toLocaleString() ?? "—"}
                       icon={<Radio size={18} />}
-                      foot={sub.observed_viewers == null ? "No current reading" : "Reported by Kick"}
+                      foot={viewers == null ? "No current reading" : "Online now"}
                     />
                     <Metric
                       label="Engine status"
@@ -286,7 +280,7 @@ export function Dashboard({
                       foot={`Expires ${new Date(sub.expires_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`}
                     />
                   </div>
-                    <div className="overview-history"><ViewerChart samples={samples} /></div>
+                    <div className="overview-history"><ViewerChart key={sub.id+sub.channel} subscriptionId={sub.id} /></div>
                     </>
                   ) : (
                     <section className="panel setup-intro">
@@ -301,12 +295,13 @@ export function Dashboard({
                   <ActivityList events={data.events.slice(0, 5)} compact />
                 </>
               )}
+              {tab === "channel-checker" && <ChannelChecker data={data}/>}
               {tab === "viewers" && (
                 <>
                   <div className="page-heading"><h1>Viewer engine</h1><Link to="/dashboard" className="button secondary">Overview</Link></div>
                   {sub ? (
                     <>
-                      <ChannelCard slug={sub.channel} data={watch.profile} error={watch.error} />
+                  <ChannelCard slug={sub.channel} data={watch.profile} error={watch.error} subId={sub.id} refresh={refresh} />
                       <div className="dashboard-grid engine-layout">
                         <ViewerControls
                           key={sub.id}
@@ -324,16 +319,7 @@ export function Dashboard({
                   )}
                 </>
               )}
-              {tab === "activity" && (
-                <>
-                  <PageTitle
-                    eyebrow="EVERY STOMP, RECORDED"
-                    title="Activity log."
-                    description="Engine events, configuration changes and provider errors."
-                  />
-                  <ActivityList events={data.events} />
-                </>
-              )}
+              {tab === "activity" && <ActivityList events={data.events} />}
               {tab === "billing" && <Billing plans={plans} sub={sub} />}
               {tab === "support" && <Support />}
               {tab === "settings" && (
@@ -350,6 +336,7 @@ export function Dashboard({
               {![
                 "overview",
                 "viewers",
+                "channel-checker",
                 "activity",
                 "billing",
                 "support",
@@ -368,7 +355,7 @@ export function Dashboard({
                 <div>
                   <Link to="/terms">Terms & privacy</Link>
                   <Link to="/status">
-                    System status <ArrowUpRight size={12} />
+                    System status <ArrowUpRight size={15} />
                   </Link>
                 </div>
               </footer>
@@ -517,84 +504,6 @@ function TrialForm({
         </Link>
       )}
       {error && <Notice error>{error}</Notice>}
-    </div>
-  );
-}
-function ActivityList({
-  events,
-  compact = false,
-}: {
-  events: Event[];
-  compact?: boolean;
-}) {
-  const [filter, setFilter] = useState("all");
-  const filtered =
-    filter === "all" ? events : events.filter((e) => e.level === "error");
-  function download() {
-    const blob = new Blob([JSON.stringify(events, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "kickzilla-activity.json";
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-  return (
-    <div className="panel activity-panel">
-      <div className="panel-title">
-        <div>
-          <h3>{compact ? "Recent activity" : "Engine events"}</h3>
-          {!compact && <p>The latest 50 events for your account.</p>}
-        </div>
-        {compact ? (
-          <Link to="/dashboard/activity" className="text-link">
-            View all <ArrowUpRight size={14} />
-          </Link>
-        ) : (
-          <div className="activity-actions">
-            <select
-              aria-label="Filter events"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            >
-              <option value="all">All events</option>
-              <option value="error">Errors</option>
-            </select>
-            <button
-              className="button secondary small-button"
-              onClick={download}
-            >
-              <ArrowDownToLine size={14} />
-              Export
-            </button>
-          </div>
-        )}
-      </div>
-      {!filtered.length ? (
-        <div className="empty-activity">
-          <Terminal size={20} />
-          <span>No events yet. Your engine activity will appear here.</span>
-        </div>
-      ) : (
-        <div className="event-list">
-          {filtered.map((e) => (
-            <div key={e.id} className="event-row">
-              <span className={"event-symbol " + e.level}>
-                {e.level === "error" ? "!" : "✓"}
-              </span>
-              <div>
-                <b>{e.message}</b>
-                <span>kick.com/{e.channel}</span>
-              </div>
-              <time title={new Date(e.created_at).toLocaleString()}>
-                {time(e.created_at)}
-              </time>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -1015,19 +924,38 @@ function SettingsPage({
 }
 
 function ChannelSearch() {
+  const navigate = useNavigate();
+  const location = useLocation();
   const [query, setQuery] = useState("");
   const [shown, setShown] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const slug = channelName(query);
+  useEffect(()=>setShown(false),[location.key]);
   return <div className="kick-search" onBlur={e=>{
     if (!e.currentTarget.contains(e.relatedTarget)) setShown(false);
-  }} onKeyDown={e=>{if(e.key==="Escape") setShown(false)}}>
-    <Search size={16}/>
-    <input type="search" aria-label="Search Kick by channel name" placeholder="Find a Kick channel"
-      maxLength={25} value={query} onFocus={()=>setShown(true)}
+  }} onKeyDown={e=>{
+    if (e.key === "Enter" && e.target === input.current && slug) {
+      navigate(checkerLink(slug));
+      input.current.blur();
+    }
+    if (e.key === "Escape" && shown && query) {
+      e.preventDefault();
+      input.current?.focus();
+      setShown(false);
+    }
+  }}>
+    <Search size={16} aria-hidden="true"/>
+    <input ref={input} type="search" aria-label="Search Kick by channel name" placeholder="Find channel"
+      spellCheck={false} autoComplete="off" autoCapitalize="none"
+      maxLength={256} value={query} onFocus={()=>setShown(true)} onClick={()=>setShown(true)}
       onChange={e=>{setQuery(e.target.value); setShown(true)}}/>
+    {query && <button type="button" className="kick-clear" aria-label="Clear search"
+      onClick={()=>{setQuery(""); input.current?.focus()}}><X size={16}/></button>}
     {shown && query.trim() && <div className="kick-result" tabIndex={-1}>
-      {/^[a-z0-9_][a-z0-9_-]{1,24}$/i.test(query.trim())
-        ? <ChannelPreview key={query.trim()} channel={query} lookup/>
-        : <small>Enter the channel name without the URL.</small>}
+      {/^[a-z0-9_][a-z0-9_-]{1,24}$/.test(slug)
+        ? <ChannelResult key={slug} slug={slug}/>
+        : slug ? <Link to={checkerLink(slug)}>Check @{slug} →</Link>
+        : <div role="status">Enter a channel name or Kick profile link.</div>}
     </div>}
   </div>;
 }

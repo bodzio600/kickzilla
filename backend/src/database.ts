@@ -1,8 +1,10 @@
+import { setKickStorage } from "./kick";
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { Pool } from "pg";
 import { readFileSync } from "node:fs";
 @Injectable()
 export class Database implements OnModuleInit, OnModuleDestroy {
+  private stopCleanup?: () => void;
   readonly pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     max: 10,
@@ -23,7 +25,10 @@ export class Database implements OnModuleInit, OnModuleDestroy {
       await c.query(readFileSync("migrations/008_default_ramp.sql", "utf8"));
       await c.query(readFileSync("migrations/009_proxies.sql", "utf8"));
       await c.query(readFileSync("migrations/010_subscription_ramp.sql", "utf8"));
+      await c.query(readFileSync("migrations/011_sample_channel.sql", "utf8"));
+      await c.query(readFileSync("migrations/012_kick_media_cache.sql", "utf8"));
       await c.query("COMMIT");
+      this.stopCleanup = setKickStorage(this.pool);
     } catch (e) {
       await c.query("ROLLBACK");
       throw e;
@@ -32,6 +37,7 @@ export class Database implements OnModuleInit, OnModuleDestroy {
     }
   }
   async onModuleDestroy() {
+    this.stopCleanup?.();
     await this.pool.end();
   }
 }

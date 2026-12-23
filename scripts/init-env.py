@@ -16,6 +16,12 @@ for name, content in files.items():
   fd=os.open(path, os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
   with os.fdopen(fd,'w') as stream: stream.write(content)
   print('Created ' + name)
+# Only the API and worker share this key. Keep it stable across redeployments.
+env_file = root / '.env'
+if not any(line.startswith('CHANNEL_CACHE_KEY=') and line.split('=', 1)[1].strip()
+           for line in env_file.read_text().splitlines()):
+ with env_file.open('a') as stream:
+  stream.write('\nCHANNEL_CACHE_KEY=' + secrets.token_hex(32) + '\n')
 proxy_dir = root / 'worker/proxies'
 proxy_dir.mkdir(mode=0o750, exist_ok=True)
 os.chmod(proxy_dir, 0o750)

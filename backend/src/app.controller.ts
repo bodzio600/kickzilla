@@ -1,9 +1,10 @@
-import { kickChannel } from "./kick";
+import { checkChannel, kickChannel, kickClips, workerChannel } from "./kick";
 import {
   BadRequestException,
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpException,
   NotFoundException,
@@ -201,9 +202,23 @@ export class AppController {
     await issueSession(this.db, res, req.user.id);
     return { ok: true };
   }
+  @Get("internal/channel/:slug")
+  workerProfile(@Param("slug") slug: string, @Query("interval") interval: string,
+                @Headers("x-channel-cache-key") key?: string) {
+    if (!key || key !== process.env.CHANNEL_CACHE_KEY) throw new NotFoundException();
+    return workerChannel(parse(channel, slug), parse(z.coerce.number().int().min(5).max(120), interval));
+  }
+  @Get("channel-checker/:name") @UseGuards(SessionGuard)
+  channelChecker(@Param("name") name: string) {
+    return checkChannel(name);
+  }
   @Get("kick/:slug") @UseGuards(SessionGuard)
   preview(@Param("slug") slug: string, @Query("live") live?: string) {
     return kickChannel(parse(channel, slug), live === "1");
+  }
+  @Get("kick/:slug/clips") @UseGuards(SessionGuard)
+  clips(@Param("slug") slug: string) {
+    return kickClips(parse(channel, slug));
   }
   @Get("dashboard") @UseGuards(SessionGuard) async dashboard(
     @Req() req: AuthRequest,
@@ -372,13 +387,20 @@ export class AppController {
   @Get("subscriptions/:id/samples") @UseGuards(SessionGuard) async samples(
     @Req() req: AuthRequest,
     @Param("id") rawId: string,
+    @Query("since") since?: string,
   ) {
     const id = parse(z.uuid(), rawId);
+    const start = parse(z.iso.datetime().optional(), since);
     const r = await this.db.pool.query(
-      "SELECT v.active_viewers,v.observed_viewers,v.created_at FROM viewer_samples v JOIN subscriptions s ON s.id=v.subscription_id WHERE s.id=$1 AND s.user_id=$2 AND v.created_at>now()-interval '24 hours' ORDER BY v.created_at DESC LIMIT 720",
-      [id, req.user.id],
+      `SELECT v.active_viewers, v.observed_viewers, v.created_at
+       FROM viewer_samples v JOIN subscriptions s ON s.id=v.subscription_id
+       WHERE s.id=$1 AND s.user_id=$2 AND v.channel=s.channel
+         AND v.created_at >= greatest(now()-interval '72 hours', $3::timestamptz)
+         AND v.created_at <= now()
+       ORDER BY v.created_at`,
+      [id, req.user.id, start],
     );
-    return r.rows.reverse();
+    return r.rows;
   }
   @Get("tickets") @UseGuards(SessionGuard) async tickets(
     @Req() req: AuthRequest,
