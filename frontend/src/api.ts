@@ -44,6 +44,7 @@ export type Event = {
   channel: string;
 };
 export type DashboardData = {
+  availability?: {environment:string; paymentMode:string};
   user: User;
   subscriptions: Subscription[];
   events: Event[];

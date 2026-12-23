@@ -5,4 +5,4 @@ CREATE TABLE IF NOT EXISTS orders (
  status text NOT NULL DEFAULT 'pending', created_at timestamptz NOT NULL DEFAULT now(),
  paid_at timestamptz, subscription_id uuid REFERENCES subscriptions(id) ON DELETE SET NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS pending_order ON orders(user_id) WHERE status='pending';
+-- The pending-order index is created per payment mode in migration 013.

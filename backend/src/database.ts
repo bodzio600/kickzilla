@@ -27,6 +27,7 @@ export class Database implements OnModuleInit, OnModuleDestroy {
       await c.query(readFileSync("migrations/010_subscription_ramp.sql", "utf8"));
       await c.query(readFileSync("migrations/011_sample_channel.sql", "utf8"));
       await c.query(readFileSync("migrations/012_kick_media_cache.sql", "utf8"));
+      await c.query(readFileSync("migrations/013_payment_modes.sql", "utf8"));
       await c.query("COMMIT");
       this.stopCleanup = setKickStorage(this.pool);
     } catch (e) {

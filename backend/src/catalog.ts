@@ -1,3 +1,4 @@
+import { payments } from "./payment-config";
 export const plans = [
   {
     id: "egg",
@@ -34,7 +35,7 @@ export const availability = {
   viewers: true,
   chatbot: false,
   followbot: false,
-  payments: Boolean(
-    process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET,
-  ),
+  payments: payments.enabled,
+  environment: payments.environment,
+  paymentMode: payments.mode,
 };

@@ -1,3 +1,4 @@
+import { Sales } from "./Billing";
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, User } from "./api";
@@ -42,6 +43,7 @@ type Update = (id: string, values: object) => void;
 const sections = [
   ["settings", "Worker settings"],
   ["proxies", "Proxies"],
+  ["sales", "Payments"],
   ["users", "Users"],
   ["subscriptions", "Subscriptions"],
   ["tickets", "Support tickets"],
@@ -72,6 +74,7 @@ export function AdminPanel() {
           </Link>
         ))}
       </nav>
+      {section === "sales" && <Sales />}
       {section === "settings" && <WorkerSettings />}
       {section === "proxies" && <ProxyList />}
       {section === "users" && (

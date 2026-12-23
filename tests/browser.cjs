@@ -47,7 +47,7 @@ const fs = require("node:fs");
     await page.goto(base + "/dashboard/billing");
     await page.getByRole("button", { name: "Choose Mega Kaiju" }).click();
     await page.getByText("USD $24").waitFor();
-    await page.locator("select").selectOption("7");
+    await page.getByText("7 days",{exact:true}).click();
     await page.getByText("USD $8").waitFor();
     await page.goto(base + "/dashboard/support");
     await page.getByLabel("Subject").fill("Browser test");

@@ -1,0 +1,76 @@
+.pay-page {display:grid;grid-template-columns:minmax(0,1fr);gap:18px;overflow-wrap:anywhere;line-height:1.5}
+.pay-page .page-heading {margin:0;flex-wrap:wrap;gap:12px}
+.pay-page h2,.pay-page p,.pay-page .notice {margin:0}
+.pay-page h2 {display:flex;align-items:center;gap:10px;font-size:20px;line-height:1.25;letter-spacing:-.035em;font-weight:600}
+.pay-page p,.pay-page small,.pay-line>span {color:#b4c0b7}
+.pay-page small {font-size:13px;font-weight:400;display:block}
+.pay-line,.pay-actions,.pay-filters,.test-card {display:flex;justify-content:space-between;align-items:center;gap:12px}
+.pay-actions,.test-card {flex-wrap:wrap}
+.pay-actions {justify-content:flex-start}
+.pay-mode,.pay-state {
+  display:inline-flex;align-items:center;gap:7px;background:#233320;color:#b1ed9a;
+  border-radius:999px;padding:5px 11px;font-size:13px;font-weight:500;
+}
+.pay-page .pay-mode,.pay-state.pending {color:#f3d09a;background:#342b1e}
+.pay-state.failed,.pay-state.cancelled,.pay-state.refunded {background:#292c2a;color:#c5cdc7}
+.pay-note {font-size:14px}
+.test-card {
+  background:linear-gradient(115deg,#182718,#121713);
+  border:1px solid #34512f;border-radius:16px;padding:16px 21px
+}
+.test-card code {display:block;font-size:clamp(16px,2vw,20px);color:#aff497;user-select:all;letter-spacing:.025em;margin:4px 0}
+.pay-cart {display:grid;grid-template-columns:1.3fr 1fr;gap:18px;align-items:start}
+.pay-page .panel {min-width:0;padding:clamp(17px,2vw,28px)}
+.pay-cart .panel,.pay-review,.pay-history {display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.pay-page .pay-summary {background:linear-gradient(150deg,#1d291b,#131614 60%);border-color:#374333}
+.pay-product h2 svg,.pay-link,.pay-detail a {color:#a7ee8b}
+.pay-product p {display:flex;gap:8px;align-items:center;font-size:14px}
+.pay-product label,.pay-product legend {font-size:14px;font-weight:500}
+.pay-product label>input:not([type=radio]) {display:block;margin-top:8px;font-size:16px}
+.pay-product .channel-hint {max-width:100%;min-width:0}
+.pay-link {background:none;border:none;padding:0;min-height:44px}
+.pay-product fieldset {border:0;margin:0;padding:0;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pay-product legend {margin-bottom:8px}
+.pay-length {
+  display:grid;cursor:pointer;position:relative;gap:5px;
+  padding:15px;border:1px solid #353d37;border-radius:14px;background:#101411;color:#bcc6be
+}
+.pay-length input {position:absolute;opacity:0;width:1px;height:1px}
+.pay-length:focus-within {outline:2px solid var(--green);outline-offset:3px}
+.pay-length.chosen {border-color:#79cf57;background:#1a2c16;color:#b7efa3}
+.pay-length b {font-size:22px;color:white}
+.pay-length svg {position:absolute;right:12px;bottom:22px;color:var(--green)}
+.pay-summary h2 {margin-bottom:8px}
+.pay-line b {text-align:right}
+.pay-due {border-top:1px solid #ffffff1a;padding-top:18px;flex-wrap:wrap}
+.pay-total {font-size:26px;letter-spacing:-.04em}
+.pay-summary p {font-size:13px}
+.pay-review {justify-items:start}
+.pay-row {
+  border:none;border-top:1px solid #2c342e;background:none;color:white;
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto 18px;align-items:center;gap:16px;
+  padding:14px 0;text-align:left;width:100%;cursor:pointer;list-style:none
+}
+.pay-row::-webkit-details-marker {display:none}
+.pay-row b,.pay-row strong {font-weight:500}
+.pay-row:hover b {color:#a7ee8b}
+.pay-row .pay-state {justify-self:start}
+.pay-stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.pay-stats strong {display:block;font-size:clamp(18px,2vw,26px);margin-top:5px}
+.pay-filters select {max-width:190px}
+.pay-detail {display:grid;gap:9px;justify-items:start;background:#101311;border-radius:12px;padding:14px;color:#c0cbc1;font-size:13px}
+.pay-history details[open] summary svg {transform:rotate(180deg)}
+@media(max-width:1100px){
+  .pay-cart {grid-template-columns:minmax(0,1fr)}
+  .pay-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:670px){
+  .pay-filters {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .pay-filters input {grid-column:1/-1}
+  .pay-row {grid-template-columns:1fr auto;gap:8px}
+  .pay-row>span:first-child {grid-column:1/-1}
+  .pay-row>svg {display:none}
+  .pay-actions .button,.test-card button {width:100%}
+  .pay-product .pay-line {flex-wrap:wrap}
+  .pay-page .button {white-space:normal}
+}

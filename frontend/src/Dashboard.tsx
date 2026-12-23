@@ -1,3 +1,4 @@
+import { Billing } from "./Billing";
 import { ActivityList } from "./ActivityList";
 import { ChannelChecker } from "./ChannelChecker";
 import { channelName, checkerLink, checkerPath } from "./checkerPath";
@@ -28,8 +29,6 @@ import { AdminPanel } from "./AdminPanel";
 import {
   Brand,
   Notice,
-  PlanCards,
-  Unavailable,
   ViewerChart,
   ViewerControls,
 } from "./components";
@@ -127,7 +126,7 @@ export function Dashboard({
           <img src="/assets/avatars/rex.png" alt="" />
           <div>
             <b>{data?.user.display_name || user.display_name}’s city</b>
-            <span>Personal workspace</span>
+            <span>{data?.availability?.environment === "development" ? "Development" : data?.availability?.environment === "production" ? "Production" : "Personal workspace"}</span>
           </div>
           <span className="workspace-dot" />
         </div>
@@ -505,204 +504,6 @@ function TrialForm({
       )}
       {error && <Notice error>{error}</Notice>}
     </div>
-  );
-}
-type Order = {
-  id: string;
-  plan: string;
-  days: number;
-  amount: number;
-  status: string;
-  channel: string;
-};
-type HistoryData = { enabled: boolean; test: boolean; orders: Order[] };
-function Billing({
-  plans,
-  sub,
-}: {
-  plans: Plan[];
-  sub?: DashboardData["subscriptions"][0];
-}) {
-  const [params, setParams] = useSearchParams();
-  const [cart, setCart] = useState<HistoryData>();
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  const [channel, setChannel] = useState(sub?.channel || "");
-  const selected = plans.find((p) => p.id === params.get("plan"));
-  const days = params.get("days") === "7" ? 7 : 30;
-  const order = params.get("order");
-  const pending = cart?.orders.find((o) => o.status === "pending");
-  const result = cart?.orders.find((o) => o.id === order);
-  async function load(id?: string, action = "check") {
-    setError("");
-    setBusy(true);
-    try {
-      setCart(
-        await api<HistoryData>(
-          id
-            ? "/billing/orders/" + encodeURIComponent(id) + "/" + action
-            : "/billing",
-          id ? "POST" : "GET",
-        ),
-      );
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  useEffect(() => {
-    void load(order || undefined);
-  }, [order]);
-  async function pay(planId: string, days: number, channel: string) {
-    setBusy(true);
-    setError("");
-    try {
-      const response = await api("/billing/checkout", "POST", {
-        planId,
-        days,
-        channel,
-      });
-      window.location.assign(response.url);
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-      api<HistoryData>("/billing")
-        .then(setCart)
-        .catch(() => {});
-    }
-  }
-  return (
-    <>
-      <PageTitle
-        eyebrow="PLANS & BILLING"
-        title={selected ? "Your cart" : "Choose a plan"}
-        description="One payment in USD. No automatic renewal."
-      />
-      {error && <Notice error>{error}</Notice>}
-      {cart && !cart.enabled && (
-        <Notice>
-          Stripe checkout is not configured. You can review your cart before
-          payment.
-        </Notice>
-      )}
-      {cart?.test && <Notice>Stripe test mode · No real charges.</Notice>}
-      {result?.status === "test_paid" && (
-        <Notice>Test payment confirmed. No live plan activated.</Notice>
-      )}
-      {result?.status === "paid" && (
-        <Notice>
-          Payment confirmed. <Link to="/dashboard">Open your dashboard →</Link>
-        </Notice>
-      )}
-      {result?.status === "cancelled" && <Notice>Order cancelled.</Notice>}
-      {pending ? (
-        <div className="panel form-stack">
-          <h3>
-            {params.has("cancel") ? "Checkout interrupted" : "Pending order"}
-          </h3>
-          <p>
-            {pending.plan} · {pending.channel} · {pending.days} days · $
-            {pending.amount / 100}
-          </p>
-          <button
-            className="button primary"
-            disabled={busy}
-            onClick={() => pay(pending.plan, pending.days, pending.channel)}
-          >
-            Resume checkout
-          </button>
-          <button
-            className="button secondary"
-            disabled={busy}
-            onClick={() => load(pending.id)}
-          >
-            Check payment
-          </button>
-          <button
-            className="button secondary"
-            disabled={busy}
-            onClick={() => load(pending.id, "cancel")}
-          >
-            Cancel order
-          </button>
-        </div>
-      ) : selected ? (
-        <form
-          className="panel form-stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void pay(selected.id, days, channel);
-          }}
-        >
-          <div className="panel-title">
-            <h2>
-              {selected.icon} {selected.name}
-            </h2>
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => setParams({})}
-            >
-              Remove
-            </button>
-          </div>
-          <p>{selected.viewers} connections · 1 channel</p>
-          <label>
-            Channel
-            <input
-              required
-              pattern="[a-zA-Z0-9_][a-zA-Z0-9_\-]{1,24}"
-              placeholder="yourchannel"
-              value={channel}
-              onChange={(e) => setChannel(e.target.value)}
-            />
-          </label>
-          <ChannelPreview channel={channel} />
-          <label>
-            Duration
-            <select
-              value={days}
-              onChange={(e) =>
-                setParams({ plan: selected.id, days: e.target.value })
-              }
-            >
-              <option value="7">7 days · ${selected.weekly}</option>
-              <option value="30">30 days · ${selected.price}</option>
-            </select>
-          </label>
-          <div className="service-row">
-            <b>Total today</b>
-            <h2>USD ${days === 7 ? selected.weekly : selected.price}</h2>
-          </div>
-          <p className="muted">
-            The plan starts after payment and replaces any remaining free trial.
-            Connections stay paused until you start them.
-          </p>
-          <button className="button primary" disabled={busy || !cart?.enabled}>
-            {busy ? "Please wait…" : "Continue to Stripe →"}
-          </button>
-        </form>
-      ) : (
-        <PlanCards plans={plans} onChoose={(plan) => setParams({ plan })} />
-      )}
-      {cart && cart.orders.length > 0 && (
-        <div className="panel">
-          <h3>Order history</h3>
-          {cart.orders.map((o) => (
-            <div className="service-row" key={o.id}>
-              <span>
-                {o.plan} · {o.days} days · {o.channel}
-              </span>
-              <b>
-                ${o.amount / 100} · {o.status}
-              </b>
-            </div>
-          ))}
-        </div>
-      )}
-      <Unavailable />
-    </>
   );
 }
 function Support() {

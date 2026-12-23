@@ -4,24 +4,52 @@ from pathlib import Path
 import secrets
 import os
 root = Path(__file__).resolve().parents[1]
-files = {
- '.env': '# Local configuration. Never commit this file.\nCOMPOSE_PROJECT_NAME=kickzilla\nFRONTEND_PORT=3100\nAPI_PORT=8100\nFRONTEND_BIND=127.0.0.1\nPOSTGRES_DB=kickzilla\nPOSTGRES_USER=kickzilla\nPOSTGRES_PASSWORD=' + secrets.token_hex(32) + '\nAPP_URL=http://localhost:3100\nCOOKIE_SECURE=false\nSTRIPE_SECRET_KEY=\nSTRIPE_WEBHOOK_SECRET=\n',
- 'backend/.env': '# Backend runtime. Database credentials are injected by Compose.\nNODE_ENV=production\n',
- 'worker/.env': '# Live worker. No connections start until requested from the dashboard.\nRUST_LOG=info\nKICK_HTTP_BASE=https://kick.com\nKICK_WS_BASE=wss://websockets.kick.com\nKICK_CLIENT_TOKEN=\nMAX_TOTAL_VIEWERS=600\nPROXY_DIR=/app/proxies\n',
- 'frontend/.env': '# Frontend uses the same-origin /api proxy. No secrets belong here.\nVITE_APP_NAME=kickZILLA\n'
-}
-for name, content in files.items():
- path = root / name
- if not path.exists():
-  fd=os.open(path, os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-  with os.fdopen(fd,'w') as stream: stream.write(content)
-  print('Created ' + name)
-# Only the API and worker share this key. Keep it stable across redeployments.
 env_file = root / '.env'
-if not any(line.startswith('CHANNEL_CACHE_KEY=') and line.split('=', 1)[1].strip()
-           for line in env_file.read_text().splitlines()):
- with env_file.open('a') as stream:
-  stream.write('\nCHANNEL_CACHE_KEY=' + secrets.token_hex(32) + '\n')
+template = (root / '.env.example').read_text()
+if not env_file.exists():
+ fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+ with os.fdopen(fd, 'w') as stream:
+  stream.write(template)
+ os.chmod(env_file, 0o600)
+
+# Import missing settings on upgrades. Only remove an old file when every
+# assignment is preserved verbatim in the root file.
+def settings(text):
+ return dict(line.split('=', 1) for line in text.splitlines()
+             if line and not line.startswith('#') and '=' in line)
+
+text = env_file.read_text()
+values = settings(text)
+legacy = []
+for name in ['backend', 'frontend', 'worker']:
+ path = root / name / '.env'
+ if path.is_file():
+  source = path.read_text()
+  for key, value in settings(source).items():
+   if key not in values:
+    values[key] = value
+    text += f'\n{key}={value}\n'
+  if all(not line.strip() or line.startswith('#') or
+         ('=' in line and values.get(line.split('=',1)[0]) == line.split('=',1)[1])
+         for line in source.splitlines()):
+   legacy.append(path)
+  else:
+   print(f'Conflicting settings preserved in {path}. Only root .env is used.')
+for key in ['POSTGRES_PASSWORD','CHANNEL_CACHE_KEY']:
+ if not values.get(key):
+  new_value = secrets.token_hex(32)
+  if key in values:
+   text = '\n'.join(f'{key}={new_value}' if line == key+'=' else line for line in text.split('\n'))
+  else:
+   text += f'\n{key}={new_value}\n'
+if text != env_file.read_text():
+ from tempfile import NamedTemporaryFile
+ with NamedTemporaryFile(mode='w', dir=root, delete=False, prefix='.env.') as out:
+  out.write(text)
+ os.replace(out.name, env_file)
+os.chmod(env_file, 0o600)
+for path in legacy:
+ path.unlink()
 proxy_dir = root / 'worker/proxies'
 proxy_dir.mkdir(mode=0o750, exist_ok=True)
 os.chmod(proxy_dir, 0o750)
