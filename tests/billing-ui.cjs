@@ -31,7 +31,7 @@ const base = process.env.TEST_URL || "http://127.0.0.1:3100";
       await click("Review test order");
       await click(action);
       await page.getByRole("heading",{name:title}).waitFor();
-      await click("Back to plans");
+      await click("Back to billing");
     }
     assert.equal((await (await get("dashboard")).json()).subscriptions.length,0);
     for(const mode of ["stripe_live","disabled","stripe_test"]) {

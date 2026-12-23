@@ -154,7 +154,7 @@ export function Terms() {
         <h2>Service availability</h2>
         <p>
           This installation provides viewer connection controls. Chat bot and
-          follow bot are unavailable. Plans renew every 7 or 30 days until you turn off automatic renewal in Plans &amp; billing.
+          follow bot are unavailable. Plans renew every 7 or 30 days until you turn off automatic renewal in Billing.
         </p>
         <h2>Trial and usage</h2>
         <p>

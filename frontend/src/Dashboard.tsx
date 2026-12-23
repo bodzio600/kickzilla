@@ -13,6 +13,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   CircleHelp,
+  Layers,
   CreditCard,
   ExternalLink,
   Eye,
@@ -39,7 +40,8 @@ const navItems = [
   ["/dashboard/viewers", "Viewer engine", Eye],
   [checkerPath, "Channel Checker", ScanSearch],
   ["/dashboard/activity", "Activity log", Activity],
-  ["/dashboard/billing", "Plans & billing", CreditCard],
+  ["/dashboard/billing", "Billing", CreditCard],
+  ["/dashboard/plans", "Explore plans", Layers],
   ["/dashboard/support", "Support", CircleHelp],
   ["/dashboard/settings", "Settings", Settings],
 ] as const;
@@ -164,14 +166,6 @@ export function Dashboard({
           )}
         </nav>
         <div className="sidebar-bottom">
-          <div className="upgrade-card">
-            <img src="/assets/emotes/hype.png" alt="" />
-            <b>A bigger monster?</b>
-            <p>Find a plan that fits your next chapter.</p>
-            <Link to="/dashboard/billing">
-              Explore plans <ArrowUpRight size={15} />
-            </Link>
-          </div>
           <div className="account-card">
             <div className="user-card">
               <span className="initial" aria-hidden="true">
@@ -313,14 +307,14 @@ export function Dashboard({
                       foot={`Expires ${new Date(sub.expires_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`}
                     />
                   </div>
-                    <div className="overview-history"><ViewerChart key={sub.id+sub.channel} subscriptionId={sub.id} /></div>
+                    <div className="overview-history"><ViewerChart key={sub.id+sub.channel} sub={sub} online={data.worker.online} /></div>
                     </>
                   ) : (
                     <section className="panel setup-intro">
                       <img src="/assets/emotes/hype.png" width="72" alt=""/>
                       <h2>{data.user.trial_used ? "Choose your next plan" : "Connect your first Kick channel"}</h2>
                       <p>Channel statistics and session activity will appear here.</p>
-                      <Link className="button secondary" to={data.user.trial_used?"/dashboard/billing":"/dashboard/viewers"+location.search}>
+                      <Link className="button secondary" to={data.user.trial_used?"/dashboard/plans":"/dashboard/viewers"+location.search}>
                         {data.user.trial_used?"Explore plans":"Set up channel"} <ArrowRight size={16}/>
                       </Link>
                     </section>
@@ -353,7 +347,7 @@ export function Dashboard({
                 </>
               )}
               {tab === "activity" && <ActivityList events={data.events} />}
-              {tab === "billing" && <Billing plans={plans} sub={sub} />}
+              {(tab === "billing" || tab === "plans") && <Billing key={tab} explore={tab==="plans"} plans={plans} sub={sub} />}
               {tab === "support" && <Support />}
               {tab === "settings" && (
                 <SettingsPage
@@ -372,6 +366,7 @@ export function Dashboard({
                 "channel-checker",
                 "activity",
                 "billing",
+                "plans",
                 "support",
                 "settings",
                 "admin",
@@ -508,7 +503,7 @@ function TrialForm({
         </h3>
         <p>
           {used
-            ? "Explore the catalogue and contact support for a plan."
+            ? "Compare plans and choose your connection limit."
             : "20 viewer connections for 30 minutes from activation. Trial time continues while paused or offline."}
         </p>
       </div>
@@ -537,7 +532,7 @@ function TrialForm({
           </button>
         </form>
       ) : (
-        <Link to="/dashboard/billing" className="button primary">
+        <Link to="/dashboard/plans" className="button primary">
           Explore plans <ArrowUpRight size={16} />
         </Link>
       )}

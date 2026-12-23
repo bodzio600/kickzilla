@@ -1,3 +1,4 @@
+import { WorkerMap } from "./WorkerMap";
 import "./viewer-settings.css";
 import { SlidersHorizontal, History, ChevronDown, Play, Pause } from "lucide-react";
 import { ChannelPreview } from "./ChannelPreview";
@@ -199,7 +200,8 @@ const periods = [[15,"15m"],[60,"1h"],[360,"6h"],[720,"12h"],[1440,"24h"],[2880,
 const dayLabel = new Intl.DateTimeFormat(undefined,{day:"numeric",month:"short"});
 const timeLabel = new Intl.DateTimeFormat(undefined,{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 
-export function ViewerChart({ subscriptionId }: { subscriptionId: string }) {
+export function ViewerChart({sub,online}:{sub:Subscription;online:boolean}) {
+  const subscriptionId=sub.id;
   const id = useId();
   const [samples, setSamples] = useState<Sample[]>([]);
   const [error, setError] = useState(false);
@@ -267,9 +269,9 @@ export function ViewerChart({ subscriptionId }: { subscriptionId: string }) {
     return {rows,times,span,lines,max};
   }, [samples, selectedDay, minutes, metric]);
   const format = (t:number) => dayLabel.format(t)+" "+timeLabel.format(t);
-  const index = cursor === null ? -1 : Math.min(cursor,times.length-1);
+  const index=Math.min(cursor??-1,times.length-1);
   const x = span ? 100*(times[index]-times[0])/span : 50;
-  return <section className="panel timeline">
+  return <><section className="panel timeline">
     <header>
       <h2>Viewer activity</h2>
       <div role="group" aria-label="Period ending at last sample">
@@ -327,7 +329,9 @@ export function ViewerChart({ subscriptionId }: { subscriptionId: string }) {
       </div>
       <div className="ticks">{(span>=240000?[0,.25,.5,.75,1]:span>=60000?[0,1]:[0]).map(f=><span key={f}>{dayLabel.format(times[0]+span*f)}<br/>{timeLabel.format(times[0]+span*f)}</span>)}</div>
     </>}
-  </section>;
+  </section>
+  <WorkerMap sub={sub} online={online}/>
+  </>;
   function inspect(e: React.PointerEvent<HTMLDivElement>) {
     const rect=e.currentTarget.getBoundingClientRect();
     const t=times[0]+span*(e.clientX-rect.left)/rect.width;

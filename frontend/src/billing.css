@@ -90,32 +90,78 @@
 .member-info b {font-weight:500;font-size:15px;margin-top:4px}
 .member-info svg,.offer p svg {color:#9ba99e;flex:none}
 .membership p {font-size:14px}
-.offers {display:grid;gap:14px;margin:6px 0}
-.offers>.pay-line {flex-wrap:wrap}
+.billing-home {width:min(100%,880px);margin-inline:auto;gap:14px}
+.billing-home .panel {padding:18px 22px;border-radius:16px}
+.billing-home .membership {gap:14px}
+.billing-home .member-icon {width:40px;height:40px;border-radius:12px}
+.billing-home .member-title h2 {font-size:20px;margin-top:1px}
+.billing-home .member-info {padding-top:12px}
+.billing-home .member-info b {margin-top:2px;font-size:14px}
+.billing-home .button {min-height:40px;padding-inline:16px;font-size:14px}
+.billing-home .pay-row {padding:11px 0;font-size:14px}
+.billing-home .pay-history h2 {font-size:17px;margin-bottom:12px}
+.billing-home .pay-history p {font-size:14px}
+.billing-links,.billing-links a,.catalogue-foot a,.catalogue-foot,.period,.catalogue-head,
+.plan-symbol,.plan-limit,.plan-tile li {display:flex;align-items:center;gap:10px}
+.billing-links {flex-wrap:wrap;gap:16px}
+.billing-links a,.catalogue-foot a {color:#b6f89d;font-size:14px;font-weight:500;gap:6px;min-height:44px}
+.catalogue {max-width:1120px;margin:auto;width:100%;gap:24px}
+.billing-home .page-heading h1,.catalogue h1 {font-size:clamp(28px,3vw,36px);line-height:1.15;letter-spacing:-.045em;margin:0}
+.catalogue-head,.catalogue-foot {justify-content:space-between;flex-wrap:wrap}
+.catalogue-head p {font-size:15px;margin-top:8px}
 .period {padding:4px;border:1px solid #323a33;background:#101411;border-radius:30px;gap:4px}
-.period button {border:none;border-radius:24px;padding:0 16px;height:36px;font-size:14px;background:none;color:#b5c2b9;cursor:pointer}
-.period button[aria-pressed=true] {background:#29352a;color:#ecffeb}
-.offer-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-.pay-page .offer {display:grid;align-content:start;gap:12px;padding:clamp(16px,2cqw,26px)}
-.offer h3 {margin:0;font-size:18px;letter-spacing:-.03em;justify-content:space-between}
-.offer h3 svg {color:var(--green)}
-.offer.current-offer {border-color:#538346}
-.offer-price {font-size:14px;color:#bac4bc}
-.offer-price strong {color:#eff5f0;font-size:32px;letter-spacing:-.05em;font-weight:600}
-.offer p {font-size:14px}
-.offer .button {margin-top:8px;padding:0 8px;font-size:14px}
-@container(max-width:720px) {
-  .offer-grid,.pay-cart {grid-template-columns:1fr}
-  .period button {height:44px}
-  .member-info {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .member-info>div:last-child {grid-column:1/-1}
-  .member-title .button {width:100%}
-  .member-title h2 {font-size:20px}
-  .offer {grid-template-columns:1fr auto;align-items:center}
-  .offer .button,.offer p {grid-column:1/-1}
-  .offer-price strong {font-size:24px}
+.period button {border:none;border-radius:24px;padding:0 18px;height:44px;font-size:14px;background:none;color:#b5c2b9;cursor:pointer}
+.period button[aria-pressed=true] {background:#29352a;color:#ecffeb;box-shadow:inset 0 0 0 1px #42563e}
+.plan-list {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.plan-tile {display:flex;flex-direction:column;background:#151816;border:1px solid #303932;border-radius:20px;padding:clamp(17px,2.4cqw,28px);box-shadow:0 10px 30px #0002}
+.plan-symbol {justify-content:space-between;flex-wrap:wrap;margin-bottom:20px}
+.plan-symbol svg {padding:10px;box-sizing:content-box;border-radius:13px;background:#252c27;color:#c5d0c8}
+.my-plan,.featured-plan {background:linear-gradient(160deg,#20341c,#151a16 48%);border-color:#507746}
+:is(.my-plan,.featured-plan) .plan-symbol svg,.plan-symbol span {color:var(--green);background:#30482a}
+.plan-symbol span {border-radius:24px;font-size:12px;padding:4px 10px;color:#c0ffa6}
+.plan-tile h2 {font-size:22px}
+.plan-cost {color:#b9c5bc;font-size:15px;margin-top:12px}
+.plan-cost strong {color:#f4faf5;font-size:42px;font-weight:600;letter-spacing:-.05em;line-height:1.2}
+.plan-limit {border-top:1px solid #ffffff15;margin-top:22px;padding-top:20px;font-size:15px;font-weight:600}
+.plan-limit svg,.plan-tile li svg {color:#95dc7f;flex:none}
+.plan-tile ul {padding:0;margin:16px 0 26px;display:grid;gap:12px;color:#c3cdc6;font-size:14px}
+.plan-tile .button,.plan-tile .plan-wait {margin-top:auto;min-height:44px;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 8px}
+.plan-wait {border-top:1px solid #ffffff15}
+@container(max-width:709px){
+  .plan-list,.pay-cart {grid-template-columns:1fr}
+  .plan-tile {display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px}
+  .plan-tile h2,.plan-symbol,.plan-limit,.plan-tile ul,.plan-tile .button,.plan-tile .plan-wait {grid-column:1/-1}
+  .plan-tile ul {gap:8px;margin:6px 0 14px}
+  .plan-symbol,.plan-cost {margin:0}
+  .plan-limit {margin-top:6px;padding-top:14px}
+  .plan-cost strong {font-size:34px}
 }
-@container(max-width:350px) {
+@container(max-width:620px){
+  .billing-home .panel {padding:16px}
+  .billing-home .button {min-height:44px}
+  .member-info {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .member-info>div:last-child {grid-column:1/-1}
+  .member-title .button {margin-left:0}
+  .member-title {gap:10px}
+  .billing-home .member-title h2 {font-size:18px}
+  .billing-home .pay-row {grid-template-columns:1fr auto;gap:6px}
+  .billing-home .pay-row>svg {display:none}
+  .billing-home .pay-row>span:first-child {grid-column:1/-1}
+}
+@container(max-width:340px){
   .member-icon {display:none}
-  .member-info,.offer {grid-template-columns:1fr}
+  .member-info,.plan-tile {grid-template-columns:1fr}
+}
+@container(min-width:710px) and (max-width:880px){
+  .plan-list {gap:10px}
+  .plan-tile {padding:15px}
+  .plan-tile ul,.plan-tile .button {font-size:13px}
+  .plan-limit {font-size:14px;gap:6px}
+  .plan-tile li {gap:6px}
+  .plan-tile ul {display:flex;flex-direction:column}
+  .plan-tile li {min-height:32px}
+  .plan-tile .plan-wait {min-height:48px}
+}
+@container(min-width:460px) and (max-width:709px){
+  .plan-tile ul {grid-template-columns:repeat(2,minmax(0,1fr))}
 }

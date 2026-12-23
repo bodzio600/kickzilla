@@ -44,7 +44,7 @@ const fs = require("node:fs");
     await page.getByLabel("Target connections").fill("10");
     await page.getByRole("button", { name: "Save settings" }).click();
     await page.getByText("Settings saved.", { exact: false }).waitFor();
-    await page.goto(base + "/dashboard/billing");
+    await page.goto(base + "/dashboard/plans");
     await page.getByRole("button", { name: "Choose Mega Kaiju" }).click();
     await page.getByText("USD $24",{exact:true}).waitFor();
     await page.getByText("7 days",{exact:true}).click();

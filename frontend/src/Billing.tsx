@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { Layers, CalendarDays, ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, CreditCard, FlaskConical, RefreshCw, ShoppingBag, Users } from "lucide-react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Egg, Zap, Crown, Layers, CalendarDays, ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, CreditCard, FlaskConical, RefreshCw, ShoppingBag, Users } from "lucide-react";
 import { api, type Plan, type Subscription } from "./api";
 import { Notice } from "./components";
 import { ChannelPreview } from "./ChannelPreview";
@@ -37,13 +37,52 @@ function State({order:o}:{order:Order}) {
   </span>;
 }
 
-export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
+function ExplorePlans({plans,cart,paid,initialDays}:{plans:Plan[];cart?:HistoryData;paid?:Subscription;initialDays:number}) {
+  const [period,setPeriod]=useState(initialDays);
+  const navigate=useNavigate();
+  const current=cart?.renewal?.plan ?? paid?.plan_id;
+  const pending=cart?.orders.some(order=>order.status==="pending");
+  const icons=[Egg,Zap,Crown];
+  return <section className="pay-page catalogue">
+    <header className="catalogue-head">
+      <div><h1>Explore plans</h1><p>Choose how many connections you need for one Kick channel.</p></div>
+      <div className="period" role="group" aria-label="Billing period">
+        {[7,30].map(n=><button key={n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>{n} days</button>)}
+      </div>
+    </header>
+    <div className="plan-list">{plans.map((p,i)=>{
+      const Icon=icons[i]||Layers;
+      const same=current===p.id;
+      const price=period===7?p.weekly:p.price;
+      return <article className={"plan-tile"+(same?" my-plan":!current&&p.id==="mega"?" featured-plan":"")} key={p.id}>
+        <div className="plan-symbol"><Icon size={24}/>{same && <span>{cart?.renewal&&!cart.live?"Test plan":"Current plan"}</span>}</div>
+        <h2>{p.name}</h2>
+        <div className="plan-cost"><strong>${price}</strong> / {period} days</div>
+        <small>${(price/period).toFixed(2)} per day</small>
+        <div className="plan-limit"><Users size={18}/>Up to {p.viewers} connections</div>
+        <ul>{["1 Kick channel","Start delay and arrival speed","Adjustable connection target","Live session stats","Settings history and restore","Channel profiles and clips"].map(text=>
+          <li key={text}><Check size={15}/>{text}</li>)}</ul>
+        {current || pending ? same||pending ?
+          <Link className="button primary" to="/dashboard/billing">{pending?"Review order":"Manage billing"}<ArrowRight size={16}/></Link>
+          : <small className="plan-wait">Available after your plan ends</small>
+          : <button className={"button "+(p.id==="mega"?"primary":"secondary")} disabled={!cart?.enabled}
+            onClick={()=>navigate("/dashboard/billing?plan="+p.id+"&days="+period)}>Choose {p.name}<ArrowRight size={16}/></button>}
+      </article>
+    })}</div>
+    <div className="catalogue-foot">
+      <small>{cart && !cart.enabled?"Checkout is currently unavailable.":`Prices in USD. Subscriptions renew every ${period} days until you turn off renewal.`}</small>
+      <Link to="/dashboard/billing">View billing <ArrowRight size={15}/></Link>
+    </div>
+  </section>;
+}
+
+export function Billing({plans,sub,explore}:{plans:Plan[];sub?:Subscription;explore?:boolean}) {
   const [params,setParams]=useSearchParams();
   const [cart,setCart]=useState<HistoryData>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [channel,setChannel]=useState(params.get("channel")||sub?.channel||"");
-  const orderId=params.get("order");
+  const orderId=explore?null:params.get("order");
   const current=sub && Date.parse(sub.expires_at)>Date.now()?sub:undefined;
   const paid=current?.plan_id!=="trial"?current:undefined;
   const renewal=cart?.renewal;
@@ -55,8 +94,7 @@ export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
     catch(e){setError((e as Error).message)}
     finally{setBusy(false)}
   }
-  const [period,setPeriod]=useState(30);
-  const choose=(plan:string)=>{setChannel(sub?.channel||"");setParams({plan,days:String(period)})};
+  const choose=(plan:string)=>{setChannel(sub?.channel||"");setParams({plan,days:"30"})};
   const days=params.get("days")==="7"?7:30;
   const slug=channelName(paid?.channel||channel);
   const pending=cart?.orders.find(o=>o.status==="pending");
@@ -93,9 +131,14 @@ export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
     } finally {setBusy(false)}
   }
   const total=selected && (days===7?selected.weekly:selected.price)*100;
-  return <div className="pay-page">
-    <div className="page-heading"><h1>{pending?"Review payment":result?"Order details":selected?"Your cart":"Plans & billing"}</h1>
-      {cart && <Mode config={cart}/>}</div>
+  if(explore) return <>
+    {error && <Notice error>{error}</Notice>}
+    <ExplorePlans plans={plans} cart={cart} paid={paid} initialDays={days}/>
+  </>;
+  return <div className="pay-page billing-home">
+    <div className="page-heading"><h1>{pending?"Review payment":result?"Order details":selected?"Your cart":"Billing"}</h1>
+      <div className="billing-links">{cart && <Mode config={cart}/>}
+        {!selected && <Link to="/dashboard/plans">Explore plans <ArrowRight size={15}/></Link>}</div></div>
     {error && <Notice error>{error}</Notice>}
     {!cart ? busy?<p role="status">Loading orders…</p>:<button className="button secondary" onClick={()=>load()}>Try again</button> : <>
       {renewal && !result && <section className="panel membership">
@@ -119,7 +162,7 @@ export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
           <small>{renewal.attempts?"Turning off renewal does not cancel an outstanding invoice.":"You keep access until the end of the paid period."}</small>
         </div>
       </section>}
-      {!pending && !result && !selected && (!renewal || (!cart.live && sub)) && <section className="panel membership">
+      {!pending && !result && !selected && (!renewal || (!cart.live && current)) && <section className="panel membership">
         <div className="member-title">
           <span className="member-icon"><Layers size={24}/></span>
           <div><small>{current?"Current plan":sub?"Previous plan":"Your membership"}</small>
@@ -160,12 +203,12 @@ export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
         <div className="pay-actions">
           {result.status==="paid" && <button className="button secondary" onClick={reset}>Manage billing</button>}
           {result.status==="paid" ? <Link className="button primary" to="/dashboard/viewers">Open Viewer engine <ArrowRight size={16}/></Link>
-            : <button className="button primary" onClick={reset}>Back to plans</button>}
+            : <button className="button primary" onClick={reset}>Back to billing</button>}
         </div>
       </section>      : selected ? <form className="pay-cart" onSubmit={e=>{e.preventDefault();void pay(selected.id,days,slug)}}>
         <section className="panel pay-product">
           <div className="pay-line"><h2><ShoppingBag size={20}/>{selected.name}</h2>
-            <button type="button" className="pay-link" onClick={reset}>{paid?"Back to plans":"Change plan"}</button></div>
+            <Link className="pay-link" to={"/dashboard/plans?days="+days}>Change plan</Link></div>
           <p><Users size={15}/> {selected.viewers} connections · 1 channel</p>
           <label>Kick channel<input readOnly={!!paid} required autoComplete="off" autoCapitalize="none" spellCheck={false}
             value={paid?.channel||channel} onChange={e=>setChannel(e.target.value)} placeholder="Username or kick.com link"/></label>
@@ -185,31 +228,14 @@ export function Billing({plans,sub}:{plans:Plan[];sub?:Subscription}) {
           <div className="pay-line"><span>Channel</span><b>{slug?"@"+slug:"Enter a channel"}</b></div>
           <div className="pay-line"><span>Renews</span><b>Every {days} days</b></div>
           <div className="pay-line pay-due"><span>Total today</span><strong className="pay-total">{usd(total!)}</strong></div>
-          <p>{dry?"Simulation only.":cart.live?"Automatic renewal.":"Test subscription. No real charges."} {usd(total!)} every {days} days until cancelled. Turn off renewal in Plans &amp; billing.</p>
+          <p>{dry?"Simulation only.":cart.live?"Automatic renewal.":"Test subscription. No real charges."} {usd(total!)} every {days} days until cancelled. Turn off renewal in Billing.</p>
           {cart.live && <p>{paid?"Your channel settings and engine status stay the same.":(current?"This purchase ends your free trial. ":"")+"The engine starts paused."}</p>}
           <button className="button primary" disabled={!cart.enabled||busy||!/^[a-z0-9_][a-z0-9_-]{1,24}$/.test(slug)}>
             {busy?"Please wait…":dry?"Review test order":"Continue to Stripe"}<ArrowRight size={16}/></button>
         </section>
-      </form> : !renewal && <section className="offers">
-        <div className="pay-line"><h2>{paid?"Compare plans":"Choose a plan"}</h2>
-          <div className="period" role="group" aria-label="Plan duration">{[7,30].map(n=>
-            <button key={n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>{n} days</button>)}</div>
-        </div>
-        <div className="offer-grid">{plans.map(p=>{
-          const same=paid?.plan_id===p.id;
-          const blocked=!!paid;
-          return <article className={"panel offer"+(same?" current-offer":"")} key={p.id}>
-            <h3>{p.name}{same && <Check size={18}/>}</h3>
-            <div className="offer-price"><strong>${period===7?p.weekly:p.price}</strong> / {period} days</div>
-            <p><Users size={16}/> {p.viewers} connections</p>
-            <button className={"button "+(same||(!paid&&p.id==="mega")?"primary":"secondary")}
-              disabled={blocked||!cart.enabled} onClick={()=>choose(p.id)}>
-              {blocked?"After expiry":"Choose "+p.name}{!blocked && <ArrowRight size={16}/>}</button>
-          </article>
-        })}</div>
-        <small>Prices in USD · Automatic renewal every {period} days · Cancel anytime</small>
-      </section>}
-      {cart.orders.length>0 && <section className="panel pay-history"><h2>Order history</h2>
+      </form> : null}
+      {!selected && !result && <section className="panel pay-history"><h2>Payment history</h2>
+        {!cart.orders.length && <p>No payments yet.</p>}
         {cart.orders.map(o=><button type="button" key={o.id} onClick={()=>setParams({order:o.id})} className="pay-row">
           <span><b>{planName(o.plan)} · {o.days} days</b><small>@{o.channel} · {date(o.created_at)}</small></span>
           <strong>{usd(o.amount)}</strong><State order={o}/><ArrowUpRight size={16}/>
