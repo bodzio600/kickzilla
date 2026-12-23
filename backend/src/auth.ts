@@ -46,10 +46,14 @@ export async function issueSession(db: Database, res: Response, id: string) {
     "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '7 days')",
     [digest(token), id],
   );
+  // Only the configured HTTP LAN host can receive a non-Secure session.
+  const lan = process.env.APP_LAN_ORIGIN;
+  const local = lan?.startsWith("http://") && res.req?.get("origin") === lan
+    && res.req.hostname === new URL(lan).hostname;
   res.cookie("kz_session", token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.COOKIE_SECURE === "true",
+    secure: process.env.COOKIE_SECURE === "true" && !local,
     maxAge: 7 * 86400000,
     path: "/",
   });

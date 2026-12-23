@@ -67,6 +67,8 @@ FRONTEND_PORT=3100
 
 Point a separately configured HTTPS reverse proxy for that domain to `http://127.0.0.1:3100`, then run `./run.sh`. Nginx accepts the domain without rebuilding the frontend. `APP_URL` configures the accepted browser origin; it does not provision DNS, TLS certificates or a proxy. The frontend calls the relative `/api` path on either a port or domain, so no browser API URL needs changing.
 
+To keep LAN access alongside HTTPS, set `APP_URL=https://kickzilla.app`, `COOKIE_SECURE=true`, `APP_LAN_ORIGIN=http://192.168.1.37:3100` and `FRONTEND_BIND=192.168.1.37`. Only use HTTP on a trusted network. Sessions are separate per host. Google sign-in, email links and Stripe returns use the public domain.
+
 The frontend uses same-origin API requests. Provider and database credentials stay on the server.
 
 ### Admin payment notifications
