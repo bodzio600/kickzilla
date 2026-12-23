@@ -124,7 +124,9 @@ SMTP_FROM='kickZILLA <no-reply@your-domain.example>'
 
 Use the SMTP details from any provider and add the SPF and DKIM records it lists to your domain's DNS. Port 587 requires STARTTLS, 465 uses TLS. Run `./run.sh`, then look for `SMTP connection verified.` in `docker compose logs backend`.
 
-Request limits are in `frontend/nginx.conf`: 300 requests a minute per session and address, 1500 per address, and 30 sign-in or sign-up attempts per address refilling at 2 a minute. An HTTPS proxy on the same host must send `X-Forwarded-For`, otherwise all visitors share one address.
+Nginx trusts the gateway at 192.168.1.1 to append its actual peer to X-Forwarded-For. It walks back through the Cloudflare ranges in `frontend/nginx.conf` to find the visitor. Update the gateway when moving hosts and check the ranges against https://api.cloudflare.com/client/v4/ips. Direct Docker clients cannot select their IP via headers. Clients behind a shared NAT share an IP allowance.
+
+Sustained limits per address are 10 pages/s, 60 assets/s and 20 API calls/s, with 80 simultaneous active requests. API calls also have a 5/s allowance per session and IP. Authentication POSTs except logout allow 30 initial attempts per IP and refill at 2/min. Run `sudo bash tests/nginx.sh` after building to exercise the proxy and rate limits in a disposable network namespace. The test requires Linux, Docker, nsenter and Python 3.
 
 ### Administration
 
